@@ -269,6 +269,7 @@ export default function CalendarDashboard() {
   } | null>(null);
   const [googleConfigured, setGoogleConfigured] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [authDetail, setAuthDetail] = useState<string | null>(null);
 
   const [data, setData] = useState<ApiResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -443,9 +444,12 @@ export default function CalendarDashboard() {
     if (typeof window !== "undefined") {
       const params = new URLSearchParams(window.location.search);
       const err = params.get("auth_error");
+      const detail = params.get("auth_detail");
       if (err) {
         setAuthError(err);
+        if (detail) setAuthDetail(detail);
         params.delete("auth_error");
+        params.delete("auth_detail");
         const nextUrl =
           window.location.pathname +
           (params.toString() ? `?${params.toString()}` : "");
@@ -1370,7 +1374,7 @@ export default function CalendarDashboard() {
         : authError === "userinfo_failed"
         ? "Could not load your Google profile."
         : authError
-        ? `Sign-in failed (${authError}).`
+        ? `Sign-in failed (${authError})${authDetail ? `: ${authDetail}` : "."}`
         : null;
 
     return (

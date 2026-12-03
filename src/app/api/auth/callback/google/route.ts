@@ -119,9 +119,13 @@ export async function GET(request: NextRequest) {
       secure: process.env.NODE_ENV === "production",
     });
     return res;
-  } catch {
-    return NextResponse.redirect(
-      new URL("/?auth_error=callback_exception", origin)
-    );
+  } catch (err) {
+    console.error("Google OAuth callback error:", err);
+    const detail =
+      err instanceof Error ? err.message.slice(0, 140) : "Unknown error";
+    const errUrl = new URL("/", origin);
+    errUrl.searchParams.set("auth_error", "callback_exception");
+    errUrl.searchParams.set("auth_detail", detail);
+    return NextResponse.redirect(errUrl);
   }
 }
