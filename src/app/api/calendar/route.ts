@@ -13,6 +13,7 @@ import {
 import {
   batchUpsertEntries,
   bulkUpsertCalendarRange,
+  clearCalendarEntries,
   getCalendarSettings,
   getComputedTimeline,
   getGoogleEventId,
@@ -248,6 +249,34 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ ok: true, googleSync });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Failed to save entry";
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+
+export async function DELETE(request: NextRequest) {
+  try {
+    const user = await getSessionUser();
+    if (!user) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    const body = (await request.json().catch(() => ({}))) as {
+      scope?: "range" | "all";
+      startDate?: string;
+      endDate?: string;
+    };
+
+    const deletedCount =
+      body.scope === "range" && body.startDate && body.endDate
+        ? await clearCalendarEntries(user.userId, {
+            startDate: body.startDate,
+            endDate: body.endDate,
+          })
+        : await clearCalendarEntries(user.userId);
+
+    return NextResponse.json({ ok: true, deletedCount });
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : "Failed to clear calendar";
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }

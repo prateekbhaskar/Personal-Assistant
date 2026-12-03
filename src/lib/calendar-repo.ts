@@ -386,13 +386,14 @@ export async function batchUpsertEntries(
     lateCheckin?: boolean;
     checkIn?: string;
     checkOut?: string;
+    compOffSourceDate?: string;
   }>
 ) {
   const db = await getDb();
   const now = new Date().toISOString();
   const sql = `
-    INSERT INTO calendar_entries (user_id, date, status, note, credit_override, early_checkout, late_checkin, check_in, check_out, updated_at)
-    VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)
+    INSERT INTO calendar_entries (user_id, date, status, note, credit_override, early_checkout, late_checkin, check_in, check_out, comp_off_source_date, updated_at)
+    VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(user_id, date) DO UPDATE SET
       status = excluded.status,
       note = excluded.note,
@@ -400,6 +401,7 @@ export async function batchUpsertEntries(
       late_checkin = excluded.late_checkin,
       check_in = CASE WHEN excluded.check_in != '' THEN excluded.check_in ELSE calendar_entries.check_in END,
       check_out = CASE WHEN excluded.check_out != '' THEN excluded.check_out ELSE calendar_entries.check_out END,
+      comp_off_source_date = CASE WHEN excluded.status != 'CO-' THEN '' WHEN excluded.comp_off_source_date != '' THEN excluded.comp_off_source_date ELSE calendar_entries.comp_off_source_date END,
       updated_at = excluded.updated_at
   `;
 
@@ -415,8 +417,28 @@ export async function batchUpsertEntries(
         entry.lateCheckin ? 1 : 0,
         entry.checkIn ?? "",
         entry.checkOut ?? "",
+        entry.status === "CO-" ? (entry.compOffSourceDate ?? "") : "",
         now,
       ],
     }))
   );
+}
+
+export async function clearCalendarEntries(
+  userId: string,
+  range?: { startDate: string; endDate: string }
+): Promise<number> {
+  const db = await getDb();
+  if (range?.startDate && range?.endDate) {
+    const res = await db
+      .prepare(
+        "DELETE FROM calendar_entries WHERE user_id = ? AND date >= ? AND date <= ?"
+      )
+      .run(userId, range.startDate, range.endDate);
+    return res.changes;
+  }
+  const res = await db
+    .prepare("DELETE FROM calendar_entries WHERE user_id = ?")
+    .run(userId);
+  return res.changes;
 }

@@ -21,6 +21,7 @@ import {
   ShieldCheck,
   Sparkles,
   Ticket,
+  Trash2,
   TrendingUp,
   Upload,
   X,
@@ -291,8 +292,10 @@ export default function CalendarDashboard() {
   const [noteDraft, setNoteDraft] = useState("");
   const [editingTimeDate, setEditingTimeDate] = useState<string | null>(null);
 
-  // Bulk modal state
+  // Bulk & Clear modal state
   const [showBulkModal, setShowBulkModal] = useState(false);
+  const [showClearModal, setShowClearModal] = useState(false);
+  const [clearingCalendar, setClearingCalendar] = useState(false);
   const [bulkStart, setBulkStart] = useState("");
   const [bulkEnd, setBulkEnd] = useState("");
   const [bulkStatus, setBulkStatus] = useState<CalendarStatus>("Leave");
@@ -990,6 +993,39 @@ export default function CalendarDashboard() {
     }
   };
 
+  const handleClearCalendar = async (scope: "range" | "all") => {
+    if (!data) return;
+    setClearingCalendar(true);
+    try {
+      const res = await fetch("/api/calendar", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(
+          scope === "range"
+            ? {
+                scope: "range",
+                startDate: data.activeRange.startDate,
+                endDate: data.activeRange.endDate,
+              }
+            : { scope: "all" }
+        ),
+      });
+      const json = await res.json();
+      if (res.ok) {
+        setShowClearModal(false);
+        setUndoDayState(null);
+        setBannerMsg(
+          scope === "range"
+            ? `Cleared ${json.deletedCount ?? 0} saved calendar entries for ${formatShortDate(data.activeRange.startDate)} – ${formatShortDate(data.activeRange.endDate)}.`
+            : `Cleared all ${json.deletedCount ?? 0} saved calendar entries.`
+        );
+        await fetchCalendar();
+      }
+    } finally {
+      setClearingCalendar(false);
+    }
+  };
+
   const handleUploadCsv = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -1031,6 +1067,7 @@ export default function CalendarDashboard() {
       "Sprint",
       "Cycle",
       "Status",
+      "CompOffSourceDate",
       "InTime",
       "OutTime",
       "Hours",
@@ -1051,6 +1088,7 @@ export default function CalendarDashboard() {
           d.sprint,
           d.paymentCycleKey,
           d.status,
+          d.compOffSourceDate || "",
           d.checkIn || "",
           d.checkOut || "",
           hrs !== null ? hrs : "",
@@ -1685,6 +1723,14 @@ export default function CalendarDashboard() {
               >
                 <Download className="h-3.5 w-3.5 text-emerald-500" />
                 <span className="hidden 2xl:inline">Export</span>
+              </button>
+              <button
+                onClick={() => setShowClearModal(true)}
+                title="Clear Calendar"
+                className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2 py-1.5 text-xs font-medium text-rose-500 transition hover:bg-rose-500/20"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span className="hidden 2xl:inline">Clear</span>
               </button>
             </div>
           )}
@@ -3847,6 +3893,66 @@ export default function CalendarDashboard() {
                   </button>
                 )}
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* CLEAR CALENDAR MODAL */}
+      {showClearModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-[var(--border-main)] bg-[var(--bg-card)] p-5 shadow-xl">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Trash2 className="h-4 w-4 text-rose-500" />
+                <h3 className="text-base font-semibold text-[var(--text-primary)]">
+                  Clear Calendar Entries
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowClearModal(false)}
+                className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="mt-2.5 text-xs leading-relaxed text-[var(--text-secondary)]">
+              Remove saved attendance statuses, In/Out times, flags, and notes.
+              Your settings and worklogs are kept intact.
+            </p>
+            <div className="mt-4 space-y-2">
+              <button
+                type="button"
+                disabled={clearingCalendar}
+                onClick={() => handleClearCalendar("range")}
+                className="flex w-full items-center justify-between rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-left text-xs font-medium text-amber-500 transition hover:bg-amber-500/20 disabled:opacity-50"
+              >
+                <span>Clear Active Period Only</span>
+                <span className="text-[11px] opacity-80">
+                  {formatShortDate(data.activeRange.startDate)} –{" "}
+                  {formatShortDate(data.activeRange.endDate)}
+                </span>
+              </button>
+              <button
+                type="button"
+                disabled={clearingCalendar}
+                onClick={() => handleClearCalendar("all")}
+                className="flex w-full items-center justify-between rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-left text-xs font-semibold text-rose-500 transition hover:bg-rose-500/20 disabled:opacity-50"
+              >
+                <span>Clear Entire Calendar</span>
+                <span className="text-[11px] opacity-80">All saved dates</span>
+              </button>
+            </div>
+            <div className="mt-4 flex justify-end">
+              <button
+                type="button"
+                disabled={clearingCalendar}
+                onClick={() => setShowClearModal(false)}
+                className="rounded-lg border border-[var(--border-main)] px-3 py-1.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+              >
+                Cancel
+              </button>
             </div>
           </div>
         </div>

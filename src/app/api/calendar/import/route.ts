@@ -70,8 +70,15 @@ export async function POST(request: NextRequest) {
     }
 
     const headerCols = parseCsvLine(lines[0]).map((h) => h.toLowerCase());
-    const dateIdx = headerCols.findIndex((h) => h.includes("date"));
+    const dateIdx = headerCols.findIndex((h) => h.includes("date") && !h.includes("compoff") && !h.includes("comp_off") && !h.includes("source"));
     const statusIdx = headerCols.findIndex((h) => h.includes("status"));
+    const compOffSourceIdx = headerCols.findIndex(
+      (h) =>
+        h === "compoffsourcedate" ||
+        h === "comp_off_source_date" ||
+        h.includes("compoff") ||
+        h.includes("comp_off")
+    );
     const inIdx = headerCols.findIndex(
       (h) => h === "intime" || h === "in time" || h === "in" || h === "check_in"
     );
@@ -94,15 +101,19 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const entries: Array<{
-      date: string;
-      status: CalendarStatus;
-      note: string;
-      earlyCheckout: boolean;
-      lateCheckin: boolean;
-      checkIn?: string;
-      checkOut?: string;
-    }> = [];
+    const byDate = new Map<
+      string,
+      {
+        date: string;
+        status: CalendarStatus;
+        note: string;
+        earlyCheckout: boolean;
+        lateCheckin: boolean;
+        checkIn?: string;
+        checkOut?: string;
+        compOffSourceDate?: string;
+      }
+    >();
     const skipped: string[] = [];
 
     for (let i = 1; i < lines.length; i++) {
@@ -115,16 +126,24 @@ export async function POST(request: NextRequest) {
         continue;
       }
 
-      entries.push({
+      const rawSource =
+        compOffSourceIdx !== -1 ? (cols[compOffSourceIdx] ?? "").trim() : "";
+      const compOffSourceDate =
+        status === "CO-" && rawSource ? (normalizeDate(rawSource) ?? "") : "";
+
+      byDate.set(iso, {
         date: iso,
         status,
         checkIn: inIdx !== -1 ? (cols[inIdx] ?? "").trim() : "",
         checkOut: outIdx !== -1 ? (cols[outIdx] ?? "").trim() : "",
+        compOffSourceDate,
         earlyCheckout: ecIdx !== -1 ? parseBool(cols[ecIdx]) : false,
         lateCheckin: lcIdx !== -1 ? parseBool(cols[lcIdx]) : false,
         note: noteIdx !== -1 ? cols[noteIdx] ?? "" : "",
       });
     }
+
+    const entries = Array.from(byDate.values());
 
     if (entries.length === 0) {
       return NextResponse.json(
