@@ -384,18 +384,22 @@ export async function batchUpsertEntries(
     note?: string;
     earlyCheckout?: boolean;
     lateCheckin?: boolean;
+    checkIn?: string;
+    checkOut?: string;
   }>
 ) {
   const db = await getDb();
   const now = new Date().toISOString();
   const sql = `
-    INSERT INTO calendar_entries (user_id, date, status, note, credit_override, early_checkout, late_checkin, updated_at)
-    VALUES (?, ?, ?, ?, NULL, ?, ?, ?)
+    INSERT INTO calendar_entries (user_id, date, status, note, credit_override, early_checkout, late_checkin, check_in, check_out, updated_at)
+    VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)
     ON CONFLICT(user_id, date) DO UPDATE SET
       status = excluded.status,
       note = excluded.note,
       early_checkout = excluded.early_checkout,
       late_checkin = excluded.late_checkin,
+      check_in = CASE WHEN excluded.check_in != '' THEN excluded.check_in ELSE calendar_entries.check_in END,
+      check_out = CASE WHEN excluded.check_out != '' THEN excluded.check_out ELSE calendar_entries.check_out END,
       updated_at = excluded.updated_at
   `;
 
@@ -409,6 +413,8 @@ export async function batchUpsertEntries(
         entry.note ?? "",
         entry.earlyCheckout ? 1 : 0,
         entry.lateCheckin ? 1 : 0,
+        entry.checkIn ?? "",
+        entry.checkOut ?? "",
         now,
       ],
     }))

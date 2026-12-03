@@ -1031,6 +1031,9 @@ export default function CalendarDashboard() {
       "Sprint",
       "Cycle",
       "Status",
+      "InTime",
+      "OutTime",
+      "Hours",
       "EarlyCheckout",
       "LateCheckin",
       "Leave Used",
@@ -1040,21 +1043,25 @@ export default function CalendarDashboard() {
     ];
     const lines = [
       headers.join(","),
-      ...data.days.map((d) =>
-        [
+      ...data.days.map((d) => {
+        const hrs = computeWorkedHours(d.checkIn, d.checkOut);
+        return [
           d.date,
           d.dayName,
           d.sprint,
           d.paymentCycleKey,
           d.status,
+          d.checkIn || "",
+          d.checkOut || "",
+          hrs !== null ? hrs : "",
           d.earlyCheckout ? "TRUE" : "FALSE",
           d.lateCheckin ? "TRUE" : "FALSE",
           d.leaveUsed,
           d.leaveCredit,
           d.balance,
           `"${(d.note || "").replace(/"/g, '""')}"`,
-        ].join(",")
-      ),
+        ].join(",");
+      }),
     ];
     const blob = new Blob([lines.join("\n")], {
       type: "text/csv;charset=utf-8;",

@@ -72,6 +72,13 @@ export async function POST(request: NextRequest) {
     const headerCols = parseCsvLine(lines[0]).map((h) => h.toLowerCase());
     const dateIdx = headerCols.findIndex((h) => h.includes("date"));
     const statusIdx = headerCols.findIndex((h) => h.includes("status"));
+    const inIdx = headerCols.findIndex(
+      (h) => h === "intime" || h === "in time" || h === "in" || h === "check_in"
+    );
+    const outIdx = headerCols.findIndex(
+      (h) =>
+        h === "outtime" || h === "out time" || h === "out" || h === "check_out"
+    );
     const ecIdx = headerCols.findIndex(
       (h) => h.includes("early") || h === "ec"
     );
@@ -93,6 +100,8 @@ export async function POST(request: NextRequest) {
       note: string;
       earlyCheckout: boolean;
       lateCheckin: boolean;
+      checkIn?: string;
+      checkOut?: string;
     }> = [];
     const skipped: string[] = [];
 
@@ -109,6 +118,8 @@ export async function POST(request: NextRequest) {
       entries.push({
         date: iso,
         status,
+        checkIn: inIdx !== -1 ? (cols[inIdx] ?? "").trim() : "",
+        checkOut: outIdx !== -1 ? (cols[outIdx] ?? "").trim() : "",
         earlyCheckout: ecIdx !== -1 ? parseBool(cols[ecIdx]) : false,
         lateCheckin: lcIdx !== -1 ? parseBool(cols[lcIdx]) : false,
         note: noteIdx !== -1 ? cols[noteIdx] ?? "" : "",
