@@ -705,3 +705,119 @@ export async function listGoogleHolidays(
     ),
   };
 }
+
+export interface PulledGoogleStatusItem {
+  date: string;
+  status: CalendarStatus;
+  note: string;
+  googleEventId: string;
+}
+
+export async function pullStatusesFromGoogleCalendar(
+  userId: string,
+  params: { calendarId?: string; startDate: string; endDate: string }
+): Promise<{
+  connected: boolean;
+  items: PulledGoogleStatusItem[];
+  error?: string;
+}> {
+  const token = await getValidGoogleCalendarToken(userId);
+  if (!token) {
+    return { connected: false, items: [] };
+  }
+
+  const calId = encodeURIComponent(params.calendarId || "primary");
+  const endExclusive = addDays(params.endDate, 1);
+  const url = `https://www.googleapis.com/calendar/v3/calendars/${calId}/events?${new URLSearchParams(
+    {
+      timeMin: `${params.startDate}T00:00:00Z`,
+      timeMax: `${endExclusive}T00:00:00Z`,
+      singleEvents: "true",
+      orderBy: "startTime",
+      maxResults: "250",
+    }
+  ).toString()}`;
+
+  const res = await fetch(url, {
+    headers: { Authorization: `Bearer ${token}` },
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    const errText = await res.text();
+    return {
+      connected: true,
+      items: [],
+      error: `Google Calendar error (${res.status}): ${errText.slice(0, 160)}`,
+    };
+  }
+
+  const data = (await res.json()) as {
+    items?: Array<{
+      id?: string;
+      summary?: string;
+      status?: string;
+      eventType?: string;
+      start?: { date?: string; dateTime?: string };
+      workingLocationProperties?: {
+        type?: string;
+        customLocation?: { label?: string };
+      };
+    }>;
+  };
+
+  const byDate = new Map<string, PulledGoogleStatusItem>();
+  const prefixRe = /^\[(WFO|WFH|Holiday|Leave|HD|CO\+|CO-)\]\s*/;
+
+  for (const item of data.items ?? []) {
+    if (!item.id || item.status === "cancelled") continue;
+    const d = item.start?.date ?? item.start?.dateTime?.slice(0, 10) ?? "";
+    if (!d || d < params.startDate || d > params.endDate) continue;
+
+    let mapped: CalendarStatus | null = null;
+    let note = "";
+
+    if (item.eventType === "workingLocation") {
+      const wlType = item.workingLocationProperties?.type;
+      const label = (
+        item.workingLocationProperties?.customLocation?.label ||
+        item.summary ||
+        ""
+      ).toLowerCase();
+      if (wlType === "homeOffice") mapped = "WFH";
+      else if (wlType === "officeLocation") mapped = "WFO";
+      else if (label.includes("half")) mapped = "HD";
+      else if (label.includes("comp")) mapped = "CO+";
+      else {
+        mapped = "WFO";
+        note = item.workingLocationProperties?.customLocation?.label || "";
+      }
+    } else if (item.eventType === "outOfOffice") {
+      const s = (item.summary || "").toLowerCase();
+      if (s.includes("holiday")) mapped = "Holiday";
+      else if (s.includes("comp")) mapped = "CO-";
+      else mapped = "Leave";
+      note = item.summary || "";
+    } else if (item.summary && prefixRe.test(item.summary)) {
+      const m = prefixRe.exec(item.summary);
+      if (m) {
+        mapped = m[1] as CalendarStatus;
+      }
+    }
+
+    if (mapped) {
+      byDate.set(d, {
+        date: d,
+        status: mapped,
+        note,
+        googleEventId: item.id,
+      });
+    }
+  }
+
+  return {
+    connected: true,
+    items: Array.from(byDate.values()).sort((a, b) =>
+      a.date.localeCompare(b.date)
+    ),
+  };
+}

@@ -154,6 +154,11 @@ export async function PATCH(request: NextRequest) {
         Math.max(0, Number(body.maxLeaveCarryForward))
       );
     }
+    if (body.includeCompOffInLeaveQuota !== undefined) {
+      patch.includeCompOffInLeaveQuota = Boolean(
+        body.includeCompOffInLeaveQuota
+      );
+    }
 
     const updated = await saveCalendarSettings(user.userId, patch);
     return NextResponse.json(updated);

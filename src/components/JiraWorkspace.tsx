@@ -1026,13 +1026,45 @@ export default function JiraWorkspace({
                       className={`whitespace-nowrap px-3 py-2.5 text-right font-semibold tabular-nums ${
                         t.original_estimate_seconds > 0 &&
                         t.time_spent_seconds > t.original_estimate_seconds
-                          ? "text-amber-500"
+                          ? "text-rose-500"
                           : t.time_spent_seconds > 0
                             ? "text-sky-500"
                             : "text-[var(--text-muted)]"
                       }`}
                     >
-                      {t.time_spent || "—"}
+                      <div>{t.time_spent || "—"}</div>
+                      {t.original_estimate_seconds > 0 && (() => {
+                        const pct = Math.min(
+                          100,
+                          Math.round(
+                            (t.time_spent_seconds / t.original_estimate_seconds) *
+                              100
+                          )
+                        );
+                        const over =
+                          t.time_spent_seconds > t.original_estimate_seconds;
+                        return (
+                          <div
+                            className="ml-auto mt-1 h-1 w-14 overflow-hidden rounded-full bg-[var(--bg-subtle)]"
+                            title={`${Math.round(
+                              (t.time_spent_seconds /
+                                t.original_estimate_seconds) *
+                                100
+                            )}% of estimate`}
+                          >
+                            <div
+                              className={`h-full rounded-full ${
+                                over
+                                  ? "bg-rose-500"
+                                  : pct >= 85
+                                    ? "bg-amber-500"
+                                    : "bg-emerald-500"
+                              }`}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        );
+                      })()}
                     </td>
                     <td className="whitespace-nowrap px-3 py-2.5 tabular-nums text-[var(--text-muted)]">
                       {t.start_date ? formatShortDate(t.start_date) : "—"}

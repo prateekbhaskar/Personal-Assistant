@@ -6,6 +6,8 @@ import {
   buildJiraUrl,
   ComputedWorklogRow,
   extractTicketKey,
+  normalizeCsvDate,
+  parseCsvLine,
   parseDurationToMinutes,
   WorklogRow,
 } from "@/lib/worklogs";
@@ -90,6 +92,120 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     const db = await getDb();
     const now = new Date().toISOString();
+
+    if (body.mode === "import_csv") {
+      const csvText = typeof body.csv === "string" ? body.csv : "";
+      const lines = csvText
+        .split(/\r?\n/)
+        .map((l: string) => l.trim())
+        .filter((l: string) => l.length > 0);
+      if (lines.length < 2) {
+        return NextResponse.json(
+          { error: "CSV must include a header row and at least one data row" },
+          { status: 400 }
+        );
+      }
+      const headerCols = parseCsvLine(lines[0]).map((h) => h.toLowerCase());
+      const dateIdx = headerCols.findIndex((h) => h.includes("date"));
+      const typeIdx = headerCols.findIndex((h) => h.includes("type"));
+      const partnerIdx = headerCols.findIndex((h) => h.includes("partner"));
+      const remarksIdx = headerCols.findIndex(
+        (h) => h.includes("remark") || h.includes("summary")
+      );
+      const minIdx = headerCols.findIndex(
+        (h) => h.includes("minute") || h.includes("duration") || h === "time"
+      );
+      const linkIdx = headerCols.findIndex(
+        (h) => h.includes("link") || h.includes("ticket") || h.includes("url")
+      );
+
+      if (dateIdx === -1 || (remarksIdx === -1 && linkIdx === -1)) {
+        return NextResponse.json(
+          { error: "CSV header must contain 'Date' and 'Remarks' (or 'Link') columns" },
+          { status: 400 }
+        );
+      }
+
+      const existing = await db
+        .prepare(
+          "SELECT date, type, remarks, minutes, link FROM worklog_entries WHERE user_id = ?"
+        )
+        .all<{
+          date: string;
+          type: string;
+          remarks: string;
+          minutes: number;
+          link: string;
+        }>(user.userId);
+      const sigs = new Set(
+        existing.map(
+          (r) =>
+            `${r.date}|${r.type.trim().toLowerCase()}|${r.remarks
+              .trim()
+              .toLowerCase()}|${r.minutes}|${r.link.trim().toLowerCase()}`
+        )
+      );
+
+      const stmts: Array<{ sql: string; args: (string | number)[] }> = [];
+      let skippedDuplicates = 0;
+      let skippedInvalid = 0;
+
+      for (let i = 1; i < lines.length; i++) {
+        const cols = parseCsvLine(lines[i]);
+        const iso = normalizeCsvDate(cols[dateIdx] ?? "");
+        const remarks =
+          (remarksIdx !== -1 ? cols[remarksIdx] : "")?.trim() ?? "";
+        const rawLink = (linkIdx !== -1 ? cols[linkIdx] : "")?.trim() ?? "";
+        const link = buildJiraUrl(rawLink) || rawLink;
+        if (!iso || (!remarks && !link)) {
+          skippedInvalid++;
+          continue;
+        }
+        const type =
+          (typeIdx !== -1 ? cols[typeIdx] : "Ticket")?.trim() || "Ticket";
+        const partner =
+          (partnerIdx !== -1 ? cols[partnerIdx] : "")?.trim() ?? "";
+        const minutes =
+          minIdx !== -1 ? parseDurationToMinutes(cols[minIdx] ?? "") : 0;
+
+        const sig = `${iso}|${type.toLowerCase()}|${remarks.toLowerCase()}|${minutes}|${link.toLowerCase()}`;
+        if (sigs.has(sig)) {
+          skippedDuplicates++;
+          continue;
+        }
+        sigs.add(sig);
+
+        stmts.push({
+          sql: `
+            INSERT INTO worklog_entries
+              (user_id, date, type, partner, remarks, minutes, link, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `,
+          args: [
+            user.userId,
+            iso,
+            type,
+            partner,
+            remarks,
+            minutes,
+            link,
+            now,
+            now,
+          ],
+        });
+      }
+
+      if (stmts.length > 0) {
+        await db.batch(stmts);
+      }
+
+      return NextResponse.json({
+        ok: true,
+        importedCount: stmts.length,
+        skippedDuplicates,
+        skippedInvalid,
+      });
+    }
 
     if (body.mode === "push_jira") {
       const cfg = await getJiraConfig(user.userId);

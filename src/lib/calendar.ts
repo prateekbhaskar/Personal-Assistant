@@ -39,6 +39,7 @@ export interface CalendarSettings {
   annualCycleStartMonth: number; // 0 = rolling (no cap), 1-12 = start month (1 = Jan)
   annualCycleUsePayoutCycle: boolean;
   maxLeaveCarryForward: number;
+  includeCompOffInLeaveQuota: boolean;
   requiredHoursByStatus: Record<CalendarStatus, number>;
 }
 
@@ -77,6 +78,7 @@ export const DEFAULT_SETTINGS: CalendarSettings = {
   annualCycleStartMonth: 1,
   annualCycleUsePayoutCycle: true,
   maxLeaveCarryForward: 24,
+  includeCompOffInLeaveQuota: true,
   requiredHoursByStatus: DEFAULT_REQUIRED_HOURS,
 };
 

@@ -21,6 +21,7 @@ import {
   Sparkles,
   Square,
   Trash2,
+  Upload,
 } from "lucide-react";
 import type { CalendarStatus } from "@/lib/calendar";
 import JiraTicketModal from "./JiraTicketModal";
@@ -278,6 +279,9 @@ export default function WorklogWorkspace({
   const [wlLink, setWlLink] = useState("");
   const [showMiniCalendar, setShowMiniCalendar] = useState(false);
   const [miniCalMonth, setMiniCalMonth] = useState(today.slice(0, 7));
+  const [creatingJiraId, setCreatingJiraId] = useState<number | null>(null);
+  const dailyCsvInputRef = useRef<HTMLInputElement | null>(null);
+  const wlCsvInputRef = useRef<HTMLInputElement | null>(null);
   const [byDayMissingOnly, setByDayMissingOnly] = useState(false);
   const [expandedTicketLink, setExpandedTicketLink] = useState<string | null>(
     null
@@ -795,6 +799,119 @@ export default function WorklogWorkspace({
     URL.revokeObjectURL(url);
   };
 
+  const exportDailyCsv = () => {
+    if (!dailyData) return;
+    const rowsToExport =
+      dailyScope === "all" ? dailyData.allEntries : dailyData.entries;
+    const headers = [
+      "Date",
+      "Task",
+      "Status",
+      "Ticket",
+      "Comment",
+      "Duration",
+    ];
+    const lines = [
+      headers.join(","),
+      ...rowsToExport.map((r) =>
+        [
+          r.date,
+          `"${(r.task || "").replace(/"/g, '""')}"`,
+          r.status,
+          `"${(r.ticket || "").replace(/"/g, '""')}"`,
+          `"${(r.comment || "").replace(/"/g, '""')}"`,
+          r.minutes > 0 ? formatMinutes(r.minutes) : "0m",
+        ].join(",")
+      ),
+    ];
+    const blob = new Blob([lines.join("\n")], {
+      type: "text/csv;charset=utf-8;",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download =
+      dailyScope === "all"
+        ? `daily-worklog-all-${today}.csv`
+        : `daily-worklog-${selectedDate}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleCreateJiraFromDaily = async (id: number) => {
+    setCreatingJiraId(id);
+    try {
+      const res = await fetch("/api/daily-worklog", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: "create_jira", id }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setBanner(json.error || "Failed to create Jira ticket");
+        return;
+      }
+      setBanner(`Created Jira ticket ${json.ticketKey} and linked it.`);
+      await fetchDaily();
+    } finally {
+      setCreatingJiraId(null);
+    }
+  };
+
+  const handleImportDailyCsv = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    const csv = await file.text();
+    const res = await fetch("/api/daily-worklog", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: "import_csv", csv }),
+    });
+    const json = await res.json();
+    if (!res.ok) {
+      setBanner(json.error || "Daily worklog CSV import failed");
+      return;
+    }
+    setBanner(
+      `Imported ${json.importedCount ?? 0} daily task(s)${
+        json.skippedDuplicates
+          ? ` (${json.skippedDuplicates} duplicate(s) skipped)`
+          : ""
+      }.`
+    );
+    await fetchDaily();
+  };
+
+  const handleImportWorklogCsv = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    const csv = await file.text();
+    const res = await fetch("/api/worklog", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: "import_csv", csv }),
+    });
+    const json = await res.json();
+    if (!res.ok) {
+      setBanner(json.error || "Worklog CSV import failed");
+      return;
+    }
+    setBanner(
+      `Imported ${json.importedCount ?? 0} worklog(s)${
+        json.skippedDuplicates
+          ? ` (${json.skippedDuplicates} duplicate(s) skipped)`
+          : ""
+      }.`
+    );
+    await fetchWorklog();
+  };
+
   const getRequiredMinutes = useCallback(
     (status: CalendarStatus | undefined, dateIso: string) => {
       if (status) {
@@ -1296,6 +1413,66 @@ export default function WorklogWorkspace({
             >
               All History ({dailyData?.allEntries.length ?? 0})
             </button>
+            <button
+              type="button"
+              onClick={async () => {
+                const entries = dailyData?.entries ?? [];
+                const done = entries.filter((e) => e.status === "Done");
+                const prog = entries.filter((e) => e.status === "Progress");
+                const todo = entries.filter((e) => e.status === "Todo");
+                const fmtLine = (e: (typeof entries)[number]) =>
+                  `• ${e.ticket ? `[${e.ticket}] ` : ""}${e.task}${
+                    e.minutes > 0 ? ` (${formatMinutes(e.minutes)})` : ""
+                  }${e.comment ? ` — ${e.comment}` : ""}`;
+                const sections: string[] = [
+                  `📋 Daily Update — ${formatShortDate(selectedDate)} (${formatMinutes(
+                    dailyData?.dayTotalMinutes ?? 0
+                  )})`,
+                ];
+                if (done.length) {
+                  sections.push("", "✅ Done:", ...done.map(fmtLine));
+                }
+                if (prog.length) {
+                  sections.push("", "🔄 In Progress:", ...prog.map(fmtLine));
+                }
+                if (todo.length) {
+                  sections.push("", "📌 Next / Todo:", ...todo.map(fmtLine));
+                }
+                if (entries.length === 0) {
+                  sections.push("", "• No tasks logged yet.");
+                }
+                await navigator.clipboard.writeText(sections.join("\n"));
+                setBanner(
+                  `Copied Standup / EOD summary for ${formatShortDate(selectedDate)}.`
+                );
+              }}
+              className="rounded-lg border border-sky-500/30 bg-sky-500/10 px-2.5 py-1 text-xs font-medium text-sky-500 hover:bg-sky-500/20"
+            >
+              Copy Standup / EOD
+            </button>
+            <button
+              type="button"
+              onClick={exportDailyCsv}
+              className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-main)] bg-[var(--bg-subtle)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+            >
+              <Download className="h-3.5 w-3.5 text-emerald-500" />
+              Export CSV
+            </button>
+            <button
+              type="button"
+              onClick={() => dailyCsvInputRef.current?.click()}
+              className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-main)] bg-[var(--bg-subtle)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+            >
+              <Upload className="h-3.5 w-3.5 text-sky-500" />
+              Import CSV
+            </button>
+            <input
+              ref={dailyCsvInputRef}
+              type="file"
+              accept=".csv,text/csv"
+              onChange={handleImportDailyCsv}
+              className="hidden"
+            />
           </div>
         </div>
 
@@ -1688,6 +1865,18 @@ export default function WorklogWorkspace({
                             </button>
                           )
                         )}
+                        {!/^[A-Z]+-\d+$/i.test(row.ticket.trim()) &&
+                          !/^\d+$/.test(row.ticket.trim()) && (
+                            <button
+                              type="button"
+                              disabled={creatingJiraId === row.id}
+                              onClick={() => handleCreateJiraFromDaily(row.id)}
+                              title="Create a Jira ticket from this task"
+                              className="inline-flex items-center gap-0.5 rounded border border-indigo-500/40 bg-indigo-500/10 px-1.5 py-0.5 text-[10px] font-medium text-indigo-500 hover:bg-indigo-500/20 disabled:opacity-50"
+                            >
+                              {creatingJiraId === row.id ? "..." : "+ Jira"}
+                            </button>
+                          )}
                         {row.promoted_worklog_id ? (
                           <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-500">
                             <CheckCircle2 className="h-3 w-3" />
@@ -1952,6 +2141,21 @@ export default function WorklogWorkspace({
             <Download className="h-3.5 w-3.5 text-emerald-500" />
             Export CSV
           </button>
+          <button
+            type="button"
+            onClick={() => wlCsvInputRef.current?.click()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-main)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+          >
+            <Upload className="h-3.5 w-3.5 text-sky-500" />
+            Import CSV
+          </button>
+          <input
+            ref={wlCsvInputRef}
+            type="file"
+            accept=".csv,text/csv"
+            onChange={handleImportWorklogCsv}
+            className="hidden"
+          />
         </div>
       </div>
 
@@ -2682,7 +2886,118 @@ export default function WorklogWorkspace({
 
       {/* Sub-view 4: Sprint / Cycle / Type Summary */}
       {wlView === "summary" && (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <div className="space-y-4">
+          {(() => {
+            const entries = wlData?.entries ?? [];
+            const totalMins = entries.reduce((s, e) => s + e.minutes, 0);
+            const byType = new Map<string, number>();
+            for (const e of entries) {
+              const tp = e.type || "Other";
+              byType.set(tp, (byType.get(tp) ?? 0) + e.minutes);
+            }
+            const typeRows = Array.from(byType.entries()).sort(
+              ([, a], [, b]) => b - a
+            );
+            const topTickets = (wlData?.ticketSummaries ?? []).slice(0, 6);
+            const maxTicketMins = topTickets[0]?.totalMinutes || 1;
+            const palette = [
+              "bg-sky-500",
+              "bg-emerald-500",
+              "bg-indigo-500",
+              "bg-amber-500",
+              "bg-purple-500",
+              "bg-rose-500",
+            ];
+            if (entries.length === 0) return null;
+            return (
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                <div className="rounded-2xl border border-[var(--border-main)] bg-[var(--bg-card)] p-4 shadow-sm">
+                  <div className="mb-3 flex items-center justify-between">
+                    <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                      Time Distribution by Type
+                    </h3>
+                    <span className="text-xs font-semibold tabular-nums text-sky-500">
+                      Total: {formatMinutes(totalMins)}
+                    </span>
+                  </div>
+                  <div className="space-y-2.5">
+                    {typeRows.map(([tp, mins], idx) => {
+                      const pct =
+                        totalMins > 0 ? Math.round((mins / totalMins) * 100) : 0;
+                      return (
+                        <div key={tp}>
+                          <div className="mb-1 flex items-center justify-between text-xs">
+                            <span className="font-medium text-[var(--text-primary)]">
+                              {tp}
+                            </span>
+                            <span className="tabular-nums text-[var(--text-muted)]">
+                              {formatMinutes(mins)} ({pct}%)
+                            </span>
+                          </div>
+                          <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+                            <div
+                              className={`h-full rounded-full ${
+                                palette[idx % palette.length]
+                              }`}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="rounded-2xl border border-[var(--border-main)] bg-[var(--bg-card)] p-4 shadow-sm">
+                  <div className="mb-3 flex items-center justify-between">
+                    <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                      Top Tickets by Hours
+                    </h3>
+                    <span className="text-xs text-[var(--text-muted)]">
+                      Top {topTickets.length}
+                    </span>
+                  </div>
+                  {topTickets.length === 0 ? (
+                    <p className="text-xs text-[var(--text-muted)]">
+                      No ticket worklogs yet.
+                    </p>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {topTickets.map((t, idx) => {
+                        const pct = Math.round(
+                          (t.totalMinutes / maxTicketMins) * 100
+                        );
+                        return (
+                          <div key={t.link}>
+                            <div className="mb-1 flex items-center justify-between gap-2 text-xs">
+                              <span className="truncate font-medium text-[var(--text-primary)]">
+                                <span className="font-semibold text-sky-500">
+                                  {t.ticketKey}
+                                </span>
+                                {t.ticketSummary ? ` — ${t.ticketSummary}` : ""}
+                              </span>
+                              <span className="shrink-0 tabular-nums text-[var(--text-muted)]">
+                                {formatMinutes(t.totalMinutes)}
+                              </span>
+                            </div>
+                            <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+                              <div
+                                className={`h-full rounded-full ${
+                                  palette[idx % palette.length]
+                                }`}
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
           {/* By Payment Cycle */}
           <div className="rounded-2xl border border-[var(--border-main)] bg-[var(--bg-card)] p-4 shadow-sm">
             <div className="mb-3 flex items-center gap-2">
@@ -2798,6 +3113,7 @@ export default function WorklogWorkspace({
               })}
             </div>
           </div>
+        </div>
         </div>
       )}
 

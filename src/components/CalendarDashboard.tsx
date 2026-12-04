@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
+  Bell,
   Calendar as CalendarIcon,
   CheckSquare,
   ChevronDown,
@@ -10,6 +11,7 @@ import {
   ChevronRight,
   ChevronUp,
   Clock,
+  Command,
   Download,
   FileDown,
   Layers,
@@ -17,6 +19,7 @@ import {
   LogOut,
   Palette,
   Pencil,
+  Printer,
   Settings,
   ShieldCheck,
   Sparkles,
@@ -322,6 +325,17 @@ export default function CalendarDashboard() {
   >([]);
   const [gcalSyncMsg, setGcalSyncMsg] = useState<string | null>(null);
   const [gcalBusy, setGcalBusy] = useState(false);
+  const [simOpen, setSimOpen] = useState(false);
+  const [simLeaves, setSimLeaves] = useState(0);
+  const [simWfh, setSimWfh] = useState(0);
+  const [simWfo, setSimWfo] = useState(0);
+  const [backupBusy, setBackupBusy] = useState(false);
+  const backupFileRef = useRef<HTMLInputElement | null>(null);
+  const [cmdOpen, setCmdOpen] = useState(false);
+  const [cmdQuery, setCmdQuery] = useState("");
+  const [showPrintReport, setShowPrintReport] = useState(false);
+  const [remindersEnabled, setRemindersEnabled] = useState(false);
+  const notifiedKeysRef = useRef<Set<string>>(new Set());
   const [gcalEventsDate, setGcalEventsDate] = useState<string>(() =>
     formatIsoDate(new Date())
   );
@@ -505,6 +519,7 @@ export default function CalendarDashboard() {
         monthMode?: MonthMode;
         rightPanelTab?: "overview" | "cycles";
         gcalEventsCollapsed?: boolean;
+        remindersEnabled?: boolean;
       };
       if (prefs.calendarView === "grid" || prefs.calendarView === "rows") {
         setCalendarView(prefs.calendarView);
@@ -517,6 +532,9 @@ export default function CalendarDashboard() {
       }
       if (typeof prefs.gcalEventsCollapsed === "boolean") {
         setGcalEventsCollapsed(prefs.gcalEventsCollapsed);
+      }
+      if (typeof prefs.remindersEnabled === "boolean") {
+        setRemindersEnabled(prefs.remindersEnabled);
       }
     } catch {
       // ignore
@@ -532,12 +550,87 @@ export default function CalendarDashboard() {
           monthMode,
           rightPanelTab,
           gcalEventsCollapsed,
+          remindersEnabled,
         })
       );
     } catch {
       // ignore
     }
-  }, [calendarView, monthMode, rightPanelTab, gcalEventsCollapsed]);
+  }, [
+    calendarView,
+    monthMode,
+    rightPanelTab,
+    gcalEventsCollapsed,
+    remindersEnabled,
+  ]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCmdOpen((v) => !v);
+        setCmdQuery("");
+      } else if (e.key === "Escape") {
+        setCmdOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  useEffect(() => {
+    if (
+      !remindersEnabled ||
+      !data ||
+      typeof window === "undefined" ||
+      !("Notification" in window) ||
+      Notification.permission !== "granted"
+    ) {
+      return;
+    }
+    const checkReminders = () => {
+      const now = Date.now();
+      const todayIn = data.todayEntry?.checkIn || "";
+      const todayOut = data.todayEntry?.checkOut || "";
+      if (todayIn && !todayOut) {
+        const inMin = parseTimeToMinutes(todayIn);
+        if (inMin !== null) {
+          const dt = new Date();
+          dt.setHours(Math.floor(inMin / 60), inMin % 60, 0, 0);
+          const targetMs =
+            dt.getTime() + (data.settings.officeHoursLimit ?? 9) * 3600 * 1000;
+          const shiftKey = `shift-${data.today}`;
+          if (now >= targetMs && !notifiedKeysRef.current.has(shiftKey)) {
+            notifiedKeysRef.current.add(shiftKey);
+            new Notification("Shift Target Reached", {
+              body: `You've completed ${data.settings.officeHoursLimit ?? 9}h today. Ready to Check Out!`,
+            });
+          }
+        }
+      }
+      if (gcalTodayEvents.connected && gcalEventsDate === data.today) {
+        for (const ev of gcalTodayEvents.events) {
+          if (ev.isAllDay) continue;
+          const startMs = Date.parse(ev.start);
+          const diffMin = (startMs - now) / 60000;
+          const evKey = `gcal-${ev.id}`;
+          if (
+            diffMin > 0 &&
+            diffMin <= 5 &&
+            !notifiedKeysRef.current.has(evKey)
+          ) {
+            notifiedKeysRef.current.add(evKey);
+            new Notification(`Meeting in ${Math.ceil(diffMin)}m`, {
+              body: ev.summary,
+            });
+          }
+        }
+      }
+    };
+    checkReminders();
+    const id = setInterval(checkReminders, 30_000);
+    return () => clearInterval(id);
+  }, [remindersEnabled, data, gcalTodayEvents, gcalEventsDate]);
 
   const updateDayInline = async (
     day: ComputedCalendarDay,
@@ -890,6 +983,73 @@ export default function CalendarDashboard() {
       }
     } finally {
       setGcalBusy(false);
+    }
+  };
+
+  const handlePullFromGoogleCalendar = async () => {
+    if (!data) return;
+    setGcalBusy(true);
+    setGcalSyncMsg(null);
+    try {
+      const res = await fetch("/api/google-calendar/pull-status", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          startDate: data.activeRange.startDate,
+          endDate: data.activeRange.endDate,
+          month: selectedMonth,
+          mode: monthMode,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setGcalSyncMsg(json.error || "Pull failed");
+      } else {
+        setGcalSyncMsg(
+          `Pulled ${json.pulledCount ?? 0} status(es) from Google Calendar.`
+        );
+        await fetchCalendar();
+      }
+    } finally {
+      setGcalBusy(false);
+    }
+  };
+
+  const handleRestoreBackup = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setBackupBusy(true);
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const res = await fetch("/api/backup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(parsed),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setBannerMsg(json.error || "Backup restore failed");
+      } else {
+        setShowSettingsModal(false);
+        setBannerMsg(
+          `Restored backup (${json.entriesCount ?? 0} calendar, ${
+            json.worklogsCount ?? 0
+          } worklogs, ${json.dailyWorklogsCount ?? 0} daily tasks, ${
+            json.overridesCount ?? 0
+          } cycle overrides).`
+        );
+        await fetchCalendar();
+      }
+    } catch (err) {
+      setBannerMsg(
+        err instanceof Error ? err.message : "Invalid JSON backup file"
+      );
+    } finally {
+      setBackupBusy(false);
     }
   };
 
@@ -1649,7 +1809,7 @@ export default function CalendarDashboard() {
   return (
     <div className="min-h-screen w-full px-3 py-3 sm:px-5 sm:py-4">
       {/* Unified Personal Assistant Top Bar */}
-      <header className="z-40 mb-4 flex flex-col gap-2 rounded-2xl border border-[var(--border-main)] bg-[var(--bg-card)] px-3 py-2.5 shadow-md sm:sticky sm:top-2 sm:px-4 xl:flex-row xl:flex-nowrap xl:items-center xl:justify-between">
+      <header className="no-print z-40 mb-4 flex flex-col gap-2 rounded-2xl border border-[var(--border-main)] bg-[var(--bg-card)] px-3 py-2.5 shadow-md sm:sticky sm:top-2 sm:px-4 xl:flex-row xl:flex-nowrap xl:items-center xl:justify-between">
         <div className="flex min-w-0 items-center gap-3">
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-sky-500 to-indigo-600 text-white shadow-md shadow-sky-500/20">
             <Sparkles className="h-4.5 w-4.5" />
@@ -1745,6 +1905,29 @@ export default function CalendarDashboard() {
             onChange={handleUploadCsv}
             className="hidden"
           />
+          <button
+            type="button"
+            onClick={() => {
+              setCmdOpen(true);
+              setCmdQuery("");
+            }}
+            title="Command Palette (⌘K)"
+            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-main)] bg-[var(--bg-subtle)] px-2 py-1.5 text-xs font-medium text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          >
+            <Command className="h-3.5 w-3.5" />
+            <span className="hidden xl:inline text-[10px]">⌘K</span>
+          </button>
+          {isCalendarSection && (
+            <button
+              type="button"
+              onClick={() => setShowPrintReport(true)}
+              title="Print Cycle Report (PDF)"
+              className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-main)] bg-[var(--bg-subtle)] px-2 py-1.5 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
+            >
+              <Printer className="h-3.5 w-3.5 text-indigo-500" />
+              <span className="hidden 2xl:inline">Report</span>
+            </button>
+          )}
           <button
             onClick={() => setShowSettingsModal(true)}
             title="Settings"
@@ -1892,7 +2075,7 @@ export default function CalendarDashboard() {
         )}
 
       {/* App Shell: Left Navigation Rail + Main Workspace */}
-      <div className="flex flex-col gap-4 lg:grid lg:grid-cols-[196px_minmax(0,1fr)] lg:items-start">
+      <div className="no-print flex flex-col gap-4 lg:grid lg:grid-cols-[196px_minmax(0,1fr)] lg:items-start">
         {/* Left Navigation Rail */}
         <nav className="flex flex-col gap-3 rounded-2xl border border-[var(--border-main)] bg-[var(--bg-card)] p-3 shadow-sm lg:sticky lg:top-[76px]">
           <div>
@@ -3482,7 +3665,16 @@ export default function CalendarDashboard() {
                     },
                     {
                       label: "Leaves",
-                      used: activePeriodSummary?.leaveUsedTotal ?? 0,
+                      used:
+                        (data.settings.includeCompOffInLeaveQuota ?? true)
+                          ? (activePeriodSummary?.leaveUsedTotal ?? 0)
+                          : Number(
+                              Math.max(
+                                0,
+                                (activePeriodSummary?.leaveUsedTotal ?? 0) -
+                                  (activePeriodSummary?.["CO-"] ?? 0)
+                              ).toFixed(2)
+                            ),
                       max: data.settings.allowedLeavesPerCycle,
                       barClass: "bg-sky-500",
                     },
@@ -3571,6 +3763,103 @@ export default function CalendarDashboard() {
                   </div>
                 </div>
               </div>
+
+              {(() => {
+                const curBal = data.todayEntry?.balance ?? 0;
+                const curWfo = activePeriodSummary?.WFO ?? 0;
+                const curWfh = activePeriodSummary?.WFH ?? 0;
+                const projBal = Number((curBal - simLeaves).toFixed(2));
+                const projPool = curWfo + simWfo + curWfh + simWfh;
+                const projWfoPct =
+                  projPool > 0
+                    ? Math.round(((curWfo + simWfo) / projPool) * 100)
+                    : 0;
+                return (
+                  <div className="rounded-2xl border border-[var(--border-main)] bg-[var(--bg-card)] p-4 shadow-sm">
+                    <button
+                      type="button"
+                      onClick={() => setSimOpen((v) => !v)}
+                      className="flex w-full items-center justify-between text-xs font-semibold text-[var(--text-primary)] hover:text-sky-500"
+                    >
+                      <span>Leave &amp; WFO% Simulator</span>
+                      {simOpen ? (
+                        <ChevronUp className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                      ) : (
+                        <ChevronDown className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                      )}
+                    </button>
+                    {simOpen && (
+                      <div className="mt-3 space-y-2.5">
+                        <div className="grid grid-cols-3 gap-2">
+                          <label className="text-[10px] text-[var(--text-muted)]">
+                            +Leaves
+                            <input
+                              type="number"
+                              step="0.5"
+                              min="0"
+                              value={simLeaves}
+                              onChange={(e) =>
+                                setSimLeaves(Math.max(0, Number(e.target.value)))
+                              }
+                              className="mt-0.5 w-full rounded border border-[var(--border-main)] bg-[var(--bg-subtle)] px-1.5 py-1 text-xs text-[var(--text-primary)]"
+                            />
+                          </label>
+                          <label className="text-[10px] text-[var(--text-muted)]">
+                            +WFH
+                            <input
+                              type="number"
+                              min="0"
+                              value={simWfh}
+                              onChange={(e) =>
+                                setSimWfh(Math.max(0, Number(e.target.value)))
+                              }
+                              className="mt-0.5 w-full rounded border border-[var(--border-main)] bg-[var(--bg-subtle)] px-1.5 py-1 text-xs text-[var(--text-primary)]"
+                            />
+                          </label>
+                          <label className="text-[10px] text-[var(--text-muted)]">
+                            +WFO
+                            <input
+                              type="number"
+                              min="0"
+                              value={simWfo}
+                              onChange={(e) =>
+                                setSimWfo(Math.max(0, Number(e.target.value)))
+                              }
+                              className="mt-0.5 w-full rounded border border-[var(--border-main)] bg-[var(--bg-subtle)] px-1.5 py-1 text-xs text-[var(--text-primary)]"
+                            />
+                          </label>
+                        </div>
+                        <div className="flex items-center justify-between rounded-lg bg-[var(--bg-subtle)] px-2.5 py-1.5 text-[11px]">
+                          <span className="text-[var(--text-muted)]">
+                            Projected Bal:{" "}
+                            <strong
+                              className={
+                                projBal < 0
+                                  ? "text-rose-500"
+                                  : "text-[var(--text-primary)]"
+                              }
+                            >
+                              {projBal}
+                            </strong>
+                          </span>
+                          <span className="text-[var(--text-muted)]">
+                            WFO:{" "}
+                            <strong
+                              className={
+                                projWfoPct >= data.settings.wfoTargetPercent
+                                  ? "text-emerald-500"
+                                  : "text-amber-500"
+                              }
+                            >
+                              {projWfoPct}%
+                            </strong>
+                          </span>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
           </div>
           )}
 
@@ -3624,8 +3913,17 @@ export default function CalendarDashboard() {
                             <span>
                               Leave:{" "}
                               <strong className="text-rose-500">
-                                {summary.Leave} ({summary.leaveUsedTotal}/
-                                {data.settings.allowedLeavesPerCycle})
+                                {summary.Leave} (
+                                {(data.settings.includeCompOffInLeaveQuota ??
+                                true)
+                                  ? summary.leaveUsedTotal
+                                  : Number(
+                                      Math.max(
+                                        0,
+                                        summary.leaveUsedTotal - summary["CO-"]
+                                      ).toFixed(2)
+                                    )}
+                                /{data.settings.allowedLeavesPerCycle})
                               </strong>
                             </span>
                             <span>
@@ -3904,6 +4202,254 @@ export default function CalendarDashboard() {
           </div>
         </div>
       )}
+
+      {/* COMMAND PALETTE (⌘K) */}
+      {cmdOpen && (() => {
+        const actions = [
+          {
+            id: "tab-grid",
+            label: "Go to Calendar",
+            hint: "Attendance & Leave",
+            run: () => setActiveTab("grid"),
+          },
+          {
+            id: "tab-summaries",
+            label: "Go to Summaries",
+            hint: "Annual, Cycle, Monthly & Sprint",
+            run: () => setActiveTab("summaries"),
+          },
+          {
+            id: "tab-daily",
+            label: "Go to Daily Worklog",
+            hint: "Tasks & Timers",
+            run: () => setActiveTab("daily"),
+          },
+          {
+            id: "tab-worklog",
+            label: "Go to Worklog & Insights",
+            hint: "Entries, Tickets & Jira Sync",
+            run: () => setActiveTab("worklog"),
+          },
+          {
+            id: "tab-jira",
+            label: "Go to Jira Workspace",
+            hint: "Tickets, Timesheet & Sprint Rollover",
+            run: () => setActiveTab("jira"),
+          },
+          {
+            id: "view-toggle",
+            label:
+              calendarView === "grid"
+                ? "Switch to Attendance Sheet (Rows)"
+                : "Switch to Calendar Grid",
+            hint: "View Mode",
+            run: () => {
+              setActiveTab("grid");
+              setCalendarView(calendarView === "grid" ? "rows" : "grid");
+            },
+          },
+          {
+            id: "print-report",
+            label: "Open Printable Cycle Report (PDF)",
+            hint: "Report",
+            run: () => setShowPrintReport(true),
+          },
+          {
+            id: "open-settings",
+            label: "Open Settings",
+            hint: "Theme, Rules, Backup & Google Calendar",
+            run: () => setShowSettingsModal(true),
+          },
+          {
+            id: "export-backup",
+            label: "Download Full Workspace Backup (.json)",
+            hint: "Backup",
+            run: () => {
+              window.location.href = "/api/backup";
+            },
+          },
+        ].filter(
+          (a) =>
+            !cmdQuery.trim() ||
+            a.label.toLowerCase().includes(cmdQuery.toLowerCase()) ||
+            a.hint.toLowerCase().includes(cmdQuery.toLowerCase())
+        );
+
+        return (
+          <div
+            className="no-print fixed inset-0 z-50 flex items-start justify-center bg-black/60 p-4 pt-20"
+            onClick={() => setCmdOpen(false)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md overflow-hidden rounded-2xl border border-[var(--border-main)] bg-[var(--bg-card)] shadow-2xl"
+            >
+              <div className="flex items-center gap-2 border-b border-[var(--border-main)] px-3.5 py-2.5">
+                <Command className="h-4 w-4 text-sky-500" />
+                <input
+                  autoFocus
+                  type="text"
+                  value={cmdQuery}
+                  onChange={(e) => setCmdQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && actions[0]) {
+                      actions[0].run();
+                      setCmdOpen(false);
+                    }
+                  }}
+                  placeholder="Type a command or jump to a section..."
+                  className="w-full bg-transparent text-xs text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setCmdOpen(false)}
+                  className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="max-h-72 overflow-y-auto p-1.5">
+                {actions.length === 0 ? (
+                  <p className="px-3 py-4 text-center text-xs text-[var(--text-muted)]">
+                    No matching commands.
+                  </p>
+                ) : (
+                  actions.map((a) => (
+                    <button
+                      key={a.id}
+                      type="button"
+                      onClick={() => {
+                        a.run();
+                        setCmdOpen(false);
+                      }}
+                      className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs transition hover:bg-[var(--bg-hover)]"
+                    >
+                      <span className="font-medium text-[var(--text-primary)]">
+                        {a.label}
+                      </span>
+                      <span className="text-[10px] text-[var(--text-muted)]">
+                        {a.hint}
+                      </span>
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* PRINTABLE CYCLE REPORT MODAL */}
+      {showPrintReport && (() => {
+        const periodDays = data.days.filter(
+          (d) =>
+            d.date >= data.activeRange.startDate &&
+            d.date <= data.activeRange.endDate
+        );
+        const periodSum = summarizeDays(
+          formatMonthLabel(selectedMonth),
+          periodDays
+        );
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+            <div className="print-only-area max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-[var(--border-main)] bg-[var(--bg-card)] p-6 shadow-2xl">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-main)] pb-4">
+                <div>
+                  <h2 className="text-lg font-bold text-[var(--text-primary)]">
+                    Attendance Report — {formatMonthLabel(selectedMonth)}
+                  </h2>
+                  <p className="text-xs text-[var(--text-muted)]">
+                    {formatShortDate(data.activeRange.startDate)} –{" "}
+                    {formatShortDate(data.activeRange.endDate)} ·{" "}
+                    {authUser?.name || authUser?.email}
+                  </p>
+                </div>
+                <div className="no-print flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-500"
+                  >
+                    <Printer className="h-3.5 w-3.5" />
+                    Print / Save PDF
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowPrintReport(false)}
+                    className="rounded-lg border border-[var(--border-main)] px-3 py-1.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                  >
+                    Close
+                  </button>
+                </div>
+              </div>
+
+              <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <div className="rounded-xl border border-[var(--border-main)] p-3">
+                  <div className="text-[11px] text-[var(--text-muted)]">WFO Rate</div>
+                  <div className="mt-1 text-lg font-bold text-sky-500">
+                    {periodSum.wfoRate}% ({periodSum.WFO} WFO / {periodSum.WFH} WFH)
+                  </div>
+                </div>
+                <div className="rounded-xl border border-[var(--border-main)] p-3">
+                  <div className="text-[11px] text-[var(--text-muted)]">Leaves Taken</div>
+                  <div className="mt-1 text-lg font-bold text-rose-500">
+                    {periodSum.leaveUsedTotal} (CO-: {periodSum["CO-"]})
+                  </div>
+                </div>
+                <div className="rounded-xl border border-[var(--border-main)] p-3">
+                  <div className="text-[11px] text-[var(--text-muted)]">EC / LC Flags</div>
+                  <div className="mt-1 text-lg font-bold text-amber-500">
+                    {periodSum.earlyCheckout} EC · {periodSum.lateCheckin} LC
+                  </div>
+                </div>
+                <div className="rounded-xl border border-[var(--border-main)] p-3">
+                  <div className="text-[11px] text-[var(--text-muted)]">Closing Balance</div>
+                  <div className="mt-1 text-lg font-bold text-[var(--text-primary)]">
+                    {periodDays[periodDays.length - 1]?.balance ?? 0} days
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-4 overflow-x-auto rounded-xl border border-[var(--border-main)]">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-[var(--bg-subtle)] text-[var(--text-muted)]">
+                    <tr>
+                      <th className="px-3 py-2">Date</th>
+                      <th className="px-3 py-2">Day</th>
+                      <th className="px-3 py-2">Status</th>
+                      <th className="px-3 py-2">In – Out</th>
+                      <th className="px-3 py-2">Flags</th>
+                      <th className="px-3 py-2 text-right">Bal</th>
+                      <th className="px-3 py-2">Note</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border-main)]">
+                    {periodDays.map((d) => (
+                      <tr key={d.date}>
+                        <td className="px-3 py-1.5 tabular-nums">{formatShortDate(d.date)}</td>
+                        <td className="px-3 py-1.5 text-[var(--text-muted)]">{d.dayName.slice(0, 3)}</td>
+                        <td className="px-3 py-1.5 font-semibold">{d.status}</td>
+                        <td className="px-3 py-1.5 tabular-nums text-[var(--text-muted)]">
+                          {d.checkIn || d.checkOut
+                            ? `${d.checkIn || "--:--"}–${d.checkOut || "--:--"}`
+                            : "—"}
+                        </td>
+                        <td className="px-3 py-1.5 text-[11px]">
+                          {[d.earlyCheckout ? "EC" : "", d.lateCheckin ? "LC" : ""]
+                            .filter(Boolean)
+                            .join(", ") || "—"}
+                        </td>
+                        <td className="px-3 py-1.5 text-right tabular-nums">{d.balance}</td>
+                        <td className="px-3 py-1.5 text-[var(--text-muted)]">{d.note || "—"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* CLEAR CALENDAR MODAL */}
       {showClearModal && (
@@ -4251,6 +4797,24 @@ export default function CalendarDashboard() {
                 </div>
               </div>
 
+              <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-[var(--border-main)] bg-[var(--bg-subtle)] px-3 py-2 text-xs text-[var(--text-secondary)]">
+                <input
+                  type="checkbox"
+                  checked={settingsForm.includeCompOffInLeaveQuota ?? true}
+                  onChange={(e) =>
+                    setSettingsForm({
+                      ...settingsForm,
+                      includeCompOffInLeaveQuota: e.target.checked,
+                    })
+                  }
+                  className="h-3.5 w-3.5 rounded border-[var(--border-main)] accent-sky-500"
+                />
+                <span>
+                  Include CO- (Comp Off taken) when comparing against Allowed
+                  Leaves / Cycle
+                </span>
+              </label>
+
               <div className="rounded-xl border border-[var(--border-main)] bg-[var(--bg-subtle)] p-3">
                 <p className="mb-2 text-xs font-semibold text-[var(--text-primary)]">
                   Attendance Auto-Flagging Rules
@@ -4451,9 +5015,17 @@ export default function CalendarDashboard() {
                         type="button"
                         disabled={gcalBusy}
                         onClick={handleSyncActivePeriodToGoogle}
-                        className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-medium text-emerald-400 hover:bg-emerald-500/25 disabled:opacity-50"
+                        className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-medium text-emerald-500 hover:bg-emerald-500/25 disabled:opacity-50"
                       >
-                        Sync Active Period
+                        Push Statuses
+                      </button>
+                      <button
+                        type="button"
+                        disabled={gcalBusy}
+                        onClick={handlePullFromGoogleCalendar}
+                        className="rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 py-1.5 text-[11px] font-medium text-sky-500 hover:bg-sky-500/25 disabled:opacity-50"
+                      >
+                        Pull from Google
                       </button>
                       <button
                         type="button"
@@ -4587,6 +5159,69 @@ export default function CalendarDashboard() {
                       />
                     </div>
                   ))}
+                </div>
+              </div>
+
+              <div className="border-t border-[var(--border-main)] pt-3">
+                <label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-[var(--border-main)] bg-[var(--bg-subtle)] px-3 py-2 text-xs text-[var(--text-secondary)]">
+                  <span className="flex items-center gap-2">
+                    <Bell className="h-3.5 w-3.5 text-sky-500" />
+                    <span>
+                      Browser reminders (9h shift target &amp; upcoming meetings)
+                    </span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={remindersEnabled}
+                    onChange={async (e) => {
+                      const next = e.target.checked;
+                      if (
+                        next &&
+                        typeof window !== "undefined" &&
+                        "Notification" in window &&
+                        Notification.permission === "default"
+                      ) {
+                        await Notification.requestPermission();
+                      }
+                      setRemindersEnabled(next);
+                    }}
+                    className="h-3.5 w-3.5 rounded border-[var(--border-main)] accent-sky-500"
+                  />
+                </label>
+              </div>
+
+              <div className="border-t border-[var(--border-main)] pt-3">
+                <p className="mb-1 text-xs font-medium text-[var(--text-secondary)]">
+                  Workspace Backup (Settings + Calendar JSON)
+                </p>
+                <p className="mb-2 text-[11px] text-[var(--text-muted)]">
+                  Export or restore all settings, cycle overrides, and calendar
+                  entries (ideal for syncing local ↔ Vercel).
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <a
+                    href="/api/backup"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-main)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                  >
+                    <Download className="h-3.5 w-3.5 text-emerald-500" />
+                    Export Backup (.json)
+                  </a>
+                  <button
+                    type="button"
+                    disabled={backupBusy}
+                    onClick={() => backupFileRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-main)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
+                  >
+                    <Upload className="h-3.5 w-3.5 text-sky-500" />
+                    {backupBusy ? "Restoring..." : "Import Backup (.json)"}
+                  </button>
+                  <input
+                    ref={backupFileRef}
+                    type="file"
+                    accept="application/json,.json"
+                    onChange={handleRestoreBackup}
+                    className="hidden"
+                  />
                 </div>
               </div>
               </>

@@ -1,13 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/auth";
 import { getDb } from "@/lib/db";
-import { deleteJiraWorklog, getJiraConfig } from "@/lib/jira";
+import { createJiraIssue, deleteJiraWorklog, getJiraConfig } from "@/lib/jira";
 import {
   buildJiraUrl,
   DAILY_STATUSES,
   DailyStatus,
   DailyWorklogRow,
   extractTicketKey,
+  normalizeCsvDate,
+  parseCsvLine,
   parseDurationToMinutes,
 } from "@/lib/worklogs";
 
@@ -81,6 +83,159 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     const db = await getDb();
     const now = new Date().toISOString();
+
+    if (body.mode === "create_jira") {
+      const id = Number(body.id);
+      if (!Number.isFinite(id)) {
+        return NextResponse.json({ error: "Invalid id" }, { status: 400 });
+      }
+      const cfg = await getJiraConfig(user.userId);
+      if (!cfg.email || !cfg.apiToken) {
+        return NextResponse.json(
+          { error: "Jira is not connected yet. Configure it in the Jira tab." },
+          { status: 400 }
+        );
+      }
+      const row = await db
+        .prepare(
+          "SELECT id, task, comment FROM daily_worklog_entries WHERE user_id = ? AND id = ?"
+        )
+        .get<{ id: number; task: string; comment: string }>(user.userId, id);
+      if (!row) {
+        return NextResponse.json({ error: "Task not found" }, { status: 404 });
+      }
+      const created = await createJiraIssue({
+        userId: user.userId,
+        config: cfg,
+        projectKey: cfg.defaultProjectKey || "WP",
+        summary: row.comment ? `${row.task} — ${row.comment}` : row.task,
+        issueType:
+          typeof body.issueType === "string" && body.issueType.trim()
+            ? body.issueType.trim()
+            : "Task",
+      });
+      await db
+        .prepare(
+          "UPDATE daily_worklog_entries SET ticket = ?, updated_at = ? WHERE user_id = ? AND id = ?"
+        )
+        .run(created.key, now, user.userId, id);
+      return NextResponse.json({
+        ok: true,
+        ticketKey: created.key,
+        url: created.url,
+      });
+    }
+
+    if (body.mode === "import_csv") {
+      const csvText = typeof body.csv === "string" ? body.csv : "";
+      const lines = csvText
+        .split(/\r?\n/)
+        .map((l: string) => l.trim())
+        .filter((l: string) => l.length > 0);
+      if (lines.length < 2) {
+        return NextResponse.json(
+          { error: "CSV must include a header row and at least one data row" },
+          { status: 400 }
+        );
+      }
+      const headerCols = parseCsvLine(lines[0]).map((h) => h.toLowerCase());
+      const dateIdx = headerCols.findIndex((h) => h.includes("date"));
+      const taskIdx = headerCols.findIndex((h) => h.includes("task"));
+      const statusIdx = headerCols.findIndex((h) => h.includes("status"));
+      const ticketIdx = headerCols.findIndex((h) => h.includes("ticket"));
+      const commentIdx = headerCols.findIndex((h) => h.includes("comment"));
+      const minIdx = headerCols.findIndex(
+        (h) => h.includes("minute") || h.includes("duration") || h === "time"
+      );
+
+      if (dateIdx === -1 || taskIdx === -1) {
+        return NextResponse.json(
+          { error: "CSV header must contain 'Date' and 'Task' columns" },
+          { status: 400 }
+        );
+      }
+
+      const existing = await db
+        .prepare(
+          "SELECT date, task, ticket, comment FROM daily_worklog_entries WHERE user_id = ?"
+        )
+        .all<{
+          date: string;
+          task: string;
+          ticket: string;
+          comment: string;
+        }>(user.userId);
+      const sigs = new Set(
+        existing.map(
+          (r) =>
+            `${r.date}|${r.task.trim().toLowerCase()}|${r.ticket
+              .trim()
+              .toLowerCase()}|${r.comment.trim().toLowerCase()}`
+        )
+      );
+
+      const stmts: Array<{ sql: string; args: (string | number)[] }> = [];
+      let skippedDuplicates = 0;
+      let skippedInvalid = 0;
+
+      for (let i = 1; i < lines.length; i++) {
+        const cols = parseCsvLine(lines[i]);
+        const iso = normalizeCsvDate(cols[dateIdx] ?? "");
+        const task = (cols[taskIdx] ?? "").trim();
+        if (!iso || !task) {
+          skippedInvalid++;
+          continue;
+        }
+        const rawStatus = (statusIdx !== -1 ? cols[statusIdx] : "Todo")?.trim();
+        const status: DailyStatus = DAILY_STATUSES.includes(
+          rawStatus as DailyStatus
+        )
+          ? (rawStatus as DailyStatus)
+          : "Todo";
+        const ticket = (ticketIdx !== -1 ? cols[ticketIdx] : "")?.trim() ?? "";
+        const comment =
+          (commentIdx !== -1 ? cols[commentIdx] : "")?.trim() ?? "";
+        const minutes =
+          minIdx !== -1 ? parseDurationToMinutes(cols[minIdx] ?? "") : 0;
+
+        const sig = `${iso}|${task.toLowerCase()}|${ticket.toLowerCase()}|${comment.toLowerCase()}`;
+        if (sigs.has(sig)) {
+          skippedDuplicates++;
+          continue;
+        }
+        sigs.add(sig);
+
+        stmts.push({
+          sql: `
+            INSERT INTO daily_worklog_entries
+              (user_id, date, task, status, ticket, comment, minutes, promoted_worklog_id, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
+          `,
+          args: [
+            user.userId,
+            iso,
+            task,
+            status,
+            ticket,
+            comment,
+            minutes,
+            now,
+            now,
+          ],
+        });
+      }
+
+      if (stmts.length > 0) {
+        await db.batch(stmts);
+      }
+
+      return NextResponse.json({
+        ok: true,
+        importedCount: stmts.length,
+        skippedDuplicates,
+        skippedInvalid,
+      });
+    }
 
     if (body.mode === "carryover" && Array.isArray(body.ids)) {
       const targetDate = String(body.targetDate || now.slice(0, 10));
