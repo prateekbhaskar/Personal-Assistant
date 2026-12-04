@@ -14,6 +14,7 @@ import {
   Command,
   Download,
   FileDown,
+  History,
   Layers,
   List,
   LogOut,
@@ -23,6 +24,7 @@ import {
   Settings,
   ShieldCheck,
   Sparkles,
+  StickyNote,
   Ticket,
   Trash2,
   TrendingUp,
@@ -31,6 +33,7 @@ import {
 } from "lucide-react";
 import JiraWorkspace from "./JiraWorkspace";
 import WorklogWorkspace from "./WorklogWorkspace";
+import { ActivityDrawer, ScratchpadDrawer } from "./WorkspaceDrawers";
 import {
   addDays,
   computeWorkedHours,
@@ -307,6 +310,8 @@ export default function CalendarDashboard() {
 
   // Settings modal state
   const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [showScratchpad, setShowScratchpad] = useState(false);
+  const [showActivity, setShowActivity] = useState(false);
   const [settingsTab, setSettingsTab] = useState<
     "general" | "rules" | "integrations"
   >("general");
@@ -1916,6 +1921,24 @@ export default function CalendarDashboard() {
           >
             <Command className="h-3.5 w-3.5" />
             <span className="hidden xl:inline text-[10px]">⌘K</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowScratchpad(true)}
+            title="Scratchpad & Quick Notes"
+            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-main)] bg-[var(--bg-subtle)] px-2 py-1.5 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
+          >
+            <StickyNote className="h-3.5 w-3.5 text-amber-500" />
+            <span className="hidden 2xl:inline">Notes</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowActivity(true)}
+            title="Recent Activity & Sync Log"
+            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-main)] bg-[var(--bg-subtle)] px-2 py-1.5 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
+          >
+            <History className="h-3.5 w-3.5 text-indigo-400" />
+            <span className="hidden 2xl:inline">Activity</span>
           </button>
           {isCalendarSection && (
             <button
@@ -4255,6 +4278,18 @@ export default function CalendarDashboard() {
             run: () => setShowPrintReport(true),
           },
           {
+            id: "open-scratchpad",
+            label: "Open Scratchpad / Quick Notes",
+            hint: "Pinned & Daily Notes",
+            run: () => setShowScratchpad(true),
+          },
+          {
+            id: "open-activity",
+            label: "Open Recent Activity & Sync Log",
+            hint: "Attendance, Jira, Google, Imports",
+            run: () => setShowActivity(true),
+          },
+          {
             id: "open-settings",
             label: "Open Settings",
             hint: "Theme, Rules, Backup & Google Calendar",
@@ -5247,6 +5282,19 @@ export default function CalendarDashboard() {
           </form>
         </div>
       )}
+
+      <ScratchpadDrawer
+        open={showScratchpad}
+        initialDate={
+          data?.todayEntry?.date || new Date().toISOString().slice(0, 10)
+        }
+        onClose={() => setShowScratchpad(false)}
+      />
+
+      <ActivityDrawer
+        open={showActivity}
+        onClose={() => setShowActivity(false)}
+      />
     </div>
   );
 }

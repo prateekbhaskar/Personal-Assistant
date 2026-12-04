@@ -21,6 +21,7 @@ import {
   upsertCalendarEntry,
 } from "@/lib/calendar-repo";
 import { syncAttendanceStatusToGoogleCalendar } from "@/lib/google-calendar";
+import { logActivity } from "@/lib/activity";
 
 export async function GET(request: NextRequest) {
   const user = await getSessionUser();
@@ -174,6 +175,7 @@ export async function POST(request: NextRequest) {
         note: typeof note === "string" ? note : "",
         skipWeekends: Boolean(skipWeekends),
       });
+      await logActivity(user.userId, "attendance", `Bulk set ${startDate} to ${endDate} as ${status}`);
       return NextResponse.json({ ok: true });
     }
 
@@ -185,6 +187,7 @@ export async function POST(request: NextRequest) {
           CALENDAR_STATUSES.includes(e.status as CalendarStatus)
       );
       await batchUpsertEntries(user.userId, valid);
+      await logActivity(user.userId, "attendance", `Applied attendance plan (${valid.length} days)`);
       return NextResponse.json({ ok: true, count: valid.length });
     }
 
@@ -246,6 +249,7 @@ export async function POST(request: NextRequest) {
       };
     }
 
+    await logActivity(user.userId, "attendance", `Marked ${date} as ${status}`);
     return NextResponse.json({ ok: true, googleSync });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Failed to save entry";

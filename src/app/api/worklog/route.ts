@@ -1,7 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/auth";
 import { getDb } from "@/lib/db";
-import { addJiraWorklog, deleteJiraWorklog, getJiraConfig } from "@/lib/jira";
+import {
+  addJiraWorklog,
+  deleteJiraWorklog,
+  getIssueMyWorklogs,
+  getJiraConfig,
+  testJiraConnection,
+} from "@/lib/jira";
+import { logActivity } from "@/lib/activity";
 import {
   buildJiraUrl,
   ComputedWorklogRow,
@@ -118,6 +125,21 @@ export async function POST(request: NextRequest) {
       const linkIdx = headerCols.findIndex(
         (h) => h.includes("link") || h.includes("ticket") || h.includes("url")
       );
+      const jiraWorklogIdIdx = headerCols.findIndex(
+        (h) =>
+          h.includes("jira worklog id") ||
+          h === "jira_worklog_id" ||
+          h === "jira id"
+      );
+      const jiraSyncedAtIdx = headerCols.findIndex(
+        (h) =>
+          h.includes("jira synced") ||
+          h === "jira_synced_at" ||
+          h === "synced at"
+      );
+      const syncedFlagIdx = headerCols.findIndex(
+        (h) => h === "synced" || h === "jira status"
+      );
 
       if (dateIdx === -1 || (remarksIdx === -1 && linkIdx === -1)) {
         return NextResponse.json(
@@ -146,7 +168,33 @@ export async function POST(request: NextRequest) {
         )
       );
 
-      const stmts: Array<{ sql: string; args: (string | number)[] }> = [];
+      const existingDaily = await db
+        .prepare(
+          "SELECT date, task, ticket FROM daily_worklog_entries WHERE user_id = ?"
+        )
+        .all<{ date: string; task: string; ticket: string }>(user.userId);
+      const dailySigs = new Set(
+        existingDaily.map(
+          (d) =>
+            `${d.date}|${d.task.trim().toLowerCase()}|${d.ticket
+              .trim()
+              .toLowerCase()}`
+        )
+      );
+
+      const insertWlStmt = db.prepare(`
+        INSERT INTO worklog_entries
+          (user_id, date, type, partner, remarks, minutes, link, jira_worklog_id, jira_synced_at, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      const insertDailyStmt = db.prepare(`
+        INSERT INTO daily_worklog_entries
+          (user_id, date, task, status, ticket, comment, minutes, promoted_worklog_id, created_at, updated_at)
+        VALUES (?, ?, ?, 'Done', ?, '', ?, ?, ?, ?)
+      `);
+
+      let importedCount = 0;
+      let dailyCreatedCount = 0;
       let skippedDuplicates = 0;
       let skippedInvalid = 0;
 
@@ -168,6 +216,25 @@ export async function POST(request: NextRequest) {
         const minutes =
           minIdx !== -1 ? parseDurationToMinutes(cols[minIdx] ?? "") : 0;
 
+        let jiraWorklogId: string | null =
+          jiraWorklogIdIdx !== -1
+            ? (cols[jiraWorklogIdIdx] ?? "").trim() || null
+            : null;
+        let jiraSyncedAt: string | null =
+          jiraSyncedAtIdx !== -1
+            ? (cols[jiraSyncedAtIdx] ?? "").trim() || null
+            : null;
+        if (!jiraWorklogId && syncedFlagIdx !== -1) {
+          const flagVal = (cols[syncedFlagIdx] ?? "").trim().toLowerCase();
+          if (flagVal === "yes" || flagVal === "true" || flagVal === "synced") {
+            jiraWorklogId = "synced";
+            jiraSyncedAt = jiraSyncedAt || now;
+          }
+        }
+        if (jiraWorklogId && !jiraSyncedAt) {
+          jiraSyncedAt = now;
+        }
+
         const sig = `${iso}|${type.toLowerCase()}|${remarks.toLowerCase()}|${minutes}|${link.toLowerCase()}`;
         if (sigs.has(sig)) {
           skippedDuplicates++;
@@ -175,33 +242,55 @@ export async function POST(request: NextRequest) {
         }
         sigs.add(sig);
 
-        stmts.push({
-          sql: `
-            INSERT INTO worklog_entries
-              (user_id, date, type, partner, remarks, minutes, link, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-          `,
-          args: [
+        const wlRes = await insertWlStmt.run(
+          user.userId,
+          iso,
+          type,
+          partner,
+          remarks,
+          minutes,
+          link,
+          jiraWorklogId,
+          jiraSyncedAt,
+          now,
+          now
+        );
+        const worklogId = Number(wlRes.lastInsertRowid);
+        importedCount++;
+
+        const ticketKey = extractTicketKey(link);
+        const dailyTask = remarks || ticketKey || type;
+        const dailySig = `${iso}|${dailyTask.trim().toLowerCase()}|${ticketKey
+          .trim()
+          .toLowerCase()}`;
+        if (!dailySigs.has(dailySig)) {
+          dailySigs.add(dailySig);
+          await insertDailyStmt.run(
             user.userId,
             iso,
-            type,
-            partner,
-            remarks,
+            dailyTask,
+            ticketKey,
             minutes,
-            link,
+            worklogId,
             now,
-            now,
-          ],
-        });
+            now
+          );
+          dailyCreatedCount++;
+        }
       }
 
-      if (stmts.length > 0) {
-        await db.batch(stmts);
+      if (importedCount > 0) {
+        await logActivity(
+          user.userId,
+          "import",
+          `Imported ${importedCount} worklog entries from CSV (${dailyCreatedCount} synced to Daily)`
+        );
       }
 
       return NextResponse.json({
         ok: true,
-        importedCount: stmts.length,
+        importedCount,
+        dailyCreatedCount,
         skippedDuplicates,
         skippedInvalid,
       });
@@ -231,7 +320,27 @@ export async function POST(request: NextRequest) {
         "UPDATE worklog_entries SET jira_worklog_id = ?, jira_synced_at = ?, updated_at = ? WHERE user_id = ? AND id = ?"
       );
 
+      let myAccountId: string | null = null;
+      try {
+        const me = await testJiraConnection(cfg);
+        myAccountId = me.accountId;
+      } catch {
+        myAccountId = null;
+      }
+
+      const claimedRows = await db
+        .prepare(
+          "SELECT jira_worklog_id FROM worklog_entries WHERE user_id = ? AND jira_worklog_id IS NOT NULL AND jira_worklog_id != ''"
+        )
+        .all<{ jira_worklog_id: string }>(user.userId);
+      const claimedJiraIds = new Set(claimedRows.map((r) => r.jira_worklog_id));
+      const issueWorklogsCache = new Map<
+        string,
+        Array<{ id: string; date: string; minutes: number }>
+      >();
+
       let pushedCount = 0;
+      let linkedExistingCount = 0;
       let skippedCount = 0;
       const errors: string[] = [];
 
@@ -254,6 +363,37 @@ export async function POST(request: NextRequest) {
           continue;
         }
         try {
+          if (myAccountId) {
+            const upperKey = ticketKey.toUpperCase();
+            let remoteWorklogs = issueWorklogsCache.get(upperKey);
+            if (!remoteWorklogs) {
+              remoteWorklogs = await getIssueMyWorklogs({
+                config: cfg,
+                ticketKey: upperKey,
+                accountId: myAccountId,
+              });
+              issueWorklogsCache.set(upperKey, remoteWorklogs);
+            }
+            const existingMatch = remoteWorklogs.find(
+              (wl) =>
+                wl.date === row.date &&
+                wl.minutes === row.minutes &&
+                !claimedJiraIds.has(wl.id)
+            );
+            if (existingMatch) {
+              claimedJiraIds.add(existingMatch.id);
+              await updateStmt.run(
+                existingMatch.id,
+                now,
+                now,
+                user.userId,
+                row.id
+              );
+              linkedExistingCount++;
+              continue;
+            }
+          }
+
           const wl = (await addJiraWorklog({
             config: cfg,
             ticketKey,
@@ -262,6 +402,7 @@ export async function POST(request: NextRequest) {
             startedDate: row.date,
           })) as { id?: string | number };
           const wlId = wl?.id ? String(wl.id) : "synced";
+          claimedJiraIds.add(wlId);
           await updateStmt.run(wlId, now, now, user.userId, row.id);
           pushedCount++;
         } catch (err) {
@@ -273,9 +414,18 @@ export async function POST(request: NextRequest) {
         }
       }
 
+      await logActivity(
+        user.userId,
+        "jira",
+        `Pushed ${pushedCount} worklog(s) to Jira${
+          linkedExistingCount ? `, linked ${linkedExistingCount} existing` : ""
+        }${errors.length ? ` (${errors.length} error(s))` : ""}`
+      );
+
       return NextResponse.json({
         ok: errors.length === 0,
         pushedCount,
+        linkedExistingCount,
         skippedCount,
         errors,
       });

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/auth";
 import { CALENDAR_STATUSES, CalendarStatus } from "@/lib/calendar";
 import { batchUpsertEntries } from "@/lib/calendar-repo";
+import { logActivity } from "@/lib/activity";
 
 function parseCsvLine(line: string): string[] {
   const result: string[] = [];
@@ -167,6 +168,7 @@ export async function POST(request: NextRequest) {
     }
 
     await batchUpsertEntries(user.userId, entries);
+    await logActivity(user.userId, "import", `Imported ${entries.length} calendar entries from CSV`);
     return NextResponse.json({
       ok: true,
       imported: entries.length,

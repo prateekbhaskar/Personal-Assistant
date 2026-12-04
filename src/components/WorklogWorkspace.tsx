@@ -17,6 +17,8 @@ import {
   Play,
   Plus,
   RefreshCw,
+  Repeat,
+  Scale,
   Search,
   Sparkles,
   Square,
@@ -233,8 +235,47 @@ export default function WorklogWorkspace({
   // Cumulative Worklog state
   const [wlData, setWlData] = useState<WorklogApiResponse | null>(null);
   const [wlView, setWlView] = useState<
-    "entries" | "tickets" | "days" | "summary"
+    "entries" | "tickets" | "days" | "summary" | "audit"
   >("entries");
+
+  // Recurring Daily Tasks state
+  const [recurringTasks, setRecurringTasks] = useState<
+    Array<{
+      id: number;
+      task: string;
+      ticket: string;
+      comment: string;
+      minutes: number;
+      days_of_week: string;
+    }>
+  >([]);
+  const [showRecurringPanel, setShowRecurringPanel] = useState(false);
+  const [recTaskInput, setRecTaskInput] = useState("");
+  const [recTicketInput, setRecTicketInput] = useState("");
+  const [recDurationInput, setRecDurationInput] = useState("0.5");
+  const [recDaysInput, setRecDaysInput] = useState<number[]>([1, 2, 3, 4, 5]);
+  const [recBusy, setRecBusy] = useState(false);
+
+  // Timesheet Audit state
+  const [auditMonth, setAuditMonth] = useState(today.slice(0, 7));
+  const [auditMode, setAuditMode] = useState<"cycle" | "calendar">("cycle");
+  const [auditData, setAuditData] = useState<{
+    startDate: string;
+    endDate: string;
+    rows: Array<{
+      date: string;
+      dayName: string;
+      status: string;
+      checkIn: string;
+      checkOut: string;
+      requiredMinutes: number;
+      localMinutes: number;
+      jiraMinutes: number;
+      pendingMinutes: number;
+      gapMinutes: number;
+    }>;
+  } | null>(null);
+  const [auditLoading, setAuditLoading] = useState(false);
   const [entriesSearch, setEntriesSearch] = useState("");
   const [entriesTypeFilter, setEntriesTypeFilter] = useState("ALL");
   const [entriesPeriodFilter, setEntriesPeriodFilter] = useState("ALL");
@@ -305,16 +346,108 @@ export default function WorklogWorkspace({
     }
   }, []);
 
+  const fetchRecurring = useCallback(async () => {
+    const res = await fetch("/api/recurring-tasks", { cache: "no-store" });
+    if (res.ok) {
+      const json = await res.json();
+      setRecurringTasks(Array.isArray(json.tasks) ? json.tasks : []);
+    }
+  }, []);
+
+  const fetchAudit = useCallback(async () => {
+    setAuditLoading(true);
+    try {
+      const res = await fetch(
+        `/api/audit/timesheet?month=${encodeURIComponent(
+          auditMonth
+        )}&mode=${auditMode}`,
+        { cache: "no-store" }
+      );
+      if (res.ok) {
+        setAuditData(await res.json());
+      }
+    } finally {
+      setAuditLoading(false);
+    }
+  }, [auditMonth, auditMode]);
+
   useEffect(() => {
     fetchDaily();
     fetchWorklog();
+    fetchRecurring();
     fetch("/api/jira/tickets", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((j) => {
         if (j?.tickets) setJiraTickets(j.tickets);
       })
       .catch(() => {});
-  }, [fetchDaily, fetchWorklog]);
+  }, [fetchDaily, fetchWorklog, fetchRecurring]);
+
+  useEffect(() => {
+    if (mode === "cumulative" && wlView === "audit") {
+      fetchAudit();
+    }
+  }, [mode, wlView, fetchAudit]);
+
+  const handleApplyRecurringToday = async () => {
+    setRecBusy(true);
+    try {
+      const res = await fetch("/api/recurring-tasks", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: "apply_today", date: selectedDate }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setBanner(
+          json.added > 0
+            ? `Added ${json.added} recurring task(s) for ${formatShortDate(
+                selectedDate
+              )}.`
+            : `All due recurring tasks are already added for ${formatShortDate(
+                selectedDate
+              )}.`
+        );
+        await fetchDaily();
+      }
+    } finally {
+      setRecBusy(false);
+    }
+  };
+
+  const handleCreateRecurring = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!recTaskInput.trim()) return;
+    setRecBusy(true);
+    try {
+      const res = await fetch("/api/recurring-tasks", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          task: recTaskInput.trim(),
+          ticket: recTicketInput.trim(),
+          duration: recDurationInput.trim(),
+          daysOfWeek: recDaysInput,
+        }),
+      });
+      if (res.ok) {
+        setRecTaskInput("");
+        setRecTicketInput("");
+        await fetchRecurring();
+      }
+    } finally {
+      setRecBusy(false);
+    }
+  };
+
+  const handleDeleteRecurring = async (id: number) => {
+    const res = await fetch(`/api/recurring-tasks?id=${id}`, {
+      method: "DELETE",
+    });
+    if (res.ok) {
+      await fetchRecurring();
+    }
+  };
 
   useEffect(() => {
     const activeQuery = (
@@ -581,6 +714,10 @@ export default function WorklogWorkspace({
           : "";
       setBanner(
         `Pushed ${json.pushedCount ?? 0} worklog(s) to Jira${
+          json.linkedExistingCount
+            ? ` (${json.linkedExistingCount} already on Jira — linked)`
+            : ""
+        }${
           json.skippedCount ? ` (${json.skippedCount} skipped)` : ""
         }.${errMsg}`
       );
@@ -771,6 +908,8 @@ export default function WorklogWorkspace({
       "Link",
       "Day Total",
       "Ticket Total",
+      "Jira Worklog ID",
+      "Jira Synced At",
     ];
     const lines = [
       headers.join(","),
@@ -785,6 +924,8 @@ export default function WorklogWorkspace({
           r.link,
           formatMinutes(r.dayTotalMinutes),
           formatMinutes(r.ticketTotalMinutes),
+          r.jira_worklog_id || "",
+          r.jira_synced_at || "",
         ].join(",")
       ),
     ];
@@ -904,12 +1045,16 @@ export default function WorklogWorkspace({
     }
     setBanner(
       `Imported ${json.importedCount ?? 0} worklog(s)${
+        json.dailyCreatedCount
+          ? ` (${json.dailyCreatedCount} added to Daily Worklog)`
+          : ""
+      }${
         json.skippedDuplicates
           ? ` (${json.skippedDuplicates} duplicate(s) skipped)`
           : ""
       }.`
     );
-    await fetchWorklog();
+    await Promise.all([fetchWorklog(), fetchDaily()]);
   };
 
   const getRequiredMinutes = useCallback(
@@ -1524,6 +1669,144 @@ export default function WorklogWorkspace({
           </div>
         )}
 
+        {/* Recurring Daily Tasks Bar */}
+        <div className="rounded-2xl border border-[var(--border-main)] bg-[var(--bg-card)] p-3.5 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setShowRecurringPanel((v) => !v)}
+              className="inline-flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)] hover:text-sky-500"
+            >
+              <Repeat className="h-3.5 w-3.5 text-indigo-400" />
+              <span>Recurring Tasks ({recurringTasks.length})</span>
+              {showRecurringPanel ? (
+                <ChevronDown className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+              ) : (
+                <ChevronRight className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+              )}
+            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={recBusy || recurringTasks.length === 0}
+                onClick={handleApplyRecurringToday}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-indigo-500 disabled:opacity-50"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Add Due Today
+              </button>
+            </div>
+          </div>
+
+          {showRecurringPanel && (
+            <div className="mt-3 space-y-3 border-t border-[var(--border-main)] pt-3">
+              <form
+                onSubmit={handleCreateRecurring}
+                className="grid grid-cols-1 gap-2 sm:grid-cols-[2fr_1fr_90px_auto]"
+              >
+                <input
+                  type="text"
+                  required
+                  placeholder="Recurring task (e.g. Daily Standup, PR Reviews)..."
+                  value={recTaskInput}
+                  onChange={(e) => setRecTaskInput(e.target.value)}
+                  className="rounded-lg border border-[var(--border-main)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs text-[var(--text-primary)] outline-none focus:border-indigo-500"
+                />
+                <input
+                  type="text"
+                  list="jira-ticket-suggestions"
+                  placeholder="Ticket (optional)"
+                  value={recTicketInput}
+                  onChange={(e) => setRecTicketInput(e.target.value)}
+                  className="rounded-lg border border-[var(--border-main)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs text-[var(--text-primary)] outline-none focus:border-indigo-500"
+                />
+                <input
+                  type="text"
+                  placeholder="0.5 or 30m"
+                  value={recDurationInput}
+                  onChange={(e) => setRecDurationInput(e.target.value)}
+                  className="rounded-lg border border-[var(--border-main)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs text-[var(--text-primary)] outline-none focus:border-indigo-500"
+                />
+                <button
+                  type="submit"
+                  disabled={recBusy}
+                  className="rounded-lg bg-sky-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-400 disabled:opacity-50"
+                >
+                  Save Template
+                </button>
+              </form>
+
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <span className="text-[var(--text-muted)]">Weekdays:</span>
+                {[
+                  { d: 1, l: "Mon" },
+                  { d: 2, l: "Tue" },
+                  { d: 3, l: "Wed" },
+                  { d: 4, l: "Thu" },
+                  { d: 5, l: "Fri" },
+                  { d: 6, l: "Sat" },
+                  { d: 0, l: "Sun" },
+                ].map((wd) => {
+                  const active = recDaysInput.includes(wd.d);
+                  return (
+                    <button
+                      key={wd.d}
+                      type="button"
+                      onClick={() =>
+                        setRecDaysInput((prev) =>
+                          prev.includes(wd.d)
+                            ? prev.filter((x) => x !== wd.d)
+                            : [...prev, wd.d]
+                        )
+                      }
+                      className={`rounded-md px-2 py-0.5 font-medium transition ${
+                        active
+                          ? "bg-indigo-500/20 text-indigo-400 ring-1 ring-indigo-500/40"
+                          : "bg-[var(--bg-subtle)] text-[var(--text-muted)]"
+                      }`}
+                    >
+                      {wd.l}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {recurringTasks.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {recurringTasks.map((rt) => (
+                    <div
+                      key={rt.id}
+                      className="inline-flex items-center gap-2 rounded-lg border border-[var(--border-main)] bg-[var(--bg-subtle)] px-2.5 py-1 text-xs"
+                    >
+                      <span className="font-medium text-[var(--text-primary)]">
+                        {rt.task}
+                      </span>
+                      {rt.ticket && (
+                        <span className="text-[11px] text-sky-500">
+                          {rt.ticket}
+                        </span>
+                      )}
+                      {rt.minutes > 0 && (
+                        <span className="text-[11px] text-[var(--text-muted)]">
+                          {formatMinutes(rt.minutes)}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteRecurring(rt.id)}
+                        className="text-[var(--text-muted)] hover:text-rose-500"
+                        title="Delete recurring template"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
         {/* Quick Add Form */}
         <form
           onSubmit={handleAddDaily}
@@ -2073,13 +2356,22 @@ export default function WorklogWorkspace({
                 key: "summary",
                 label: "Summary",
               },
+              {
+                key: "audit",
+                label: "Timesheet Audit",
+              },
             ].map((t) => (
               <button
                 key={t.key}
                 type="button"
                 onClick={() =>
                   setWlView(
-                    t.key as "entries" | "tickets" | "days" | "summary"
+                    t.key as
+                      | "entries"
+                      | "tickets"
+                      | "days"
+                      | "summary"
+                      | "audit"
                   )
                 }
                 className={`rounded-md px-3 py-1 font-medium ${
@@ -3352,6 +3644,201 @@ export default function WorklogWorkspace({
               </tbody>
             </table>
           </div>
+        </div>
+      )}
+
+      {wlView === "audit" && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--border-main)] bg-[var(--bg-card)] p-4 shadow-sm">
+            <div className="flex items-center gap-2">
+              <Scale className="h-4 w-4 text-indigo-400" />
+              <div>
+                <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                  Cycle Timesheet Audit (Attendance × Worklog × Jira)
+                </h3>
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  {auditData
+                    ? `${auditData.startDate} to ${auditData.endDate}`
+                    : "Reconcile expected attendance hours against local worklogs and Jira synced hours."}
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="month"
+                value={auditMonth}
+                onChange={(e) => setAuditMonth(e.target.value)}
+                className="rounded-lg border border-[var(--border-main)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+              />
+              <div className="inline-flex rounded-lg border border-[var(--border-main)] bg-[var(--bg-subtle)] p-0.5 text-xs">
+                {(["cycle", "calendar"] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setAuditMode(m)}
+                    className={`rounded-md px-2.5 py-1 capitalize ${
+                      auditMode === m
+                        ? "bg-indigo-500/20 font-medium text-indigo-400"
+                        : "text-[var(--text-muted)]"
+                    }`}
+                  >
+                    {m}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={fetchAudit}
+                disabled={auditLoading}
+                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-main)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${auditLoading ? "animate-spin" : ""}`}
+                />
+                Refresh
+              </button>
+            </div>
+          </div>
+
+          {auditData && (() => {
+            const totals = auditData.rows.reduce(
+              (acc, r) => {
+                acc.required += r.requiredMinutes;
+                acc.local += r.localMinutes;
+                acc.jira += r.jiraMinutes;
+                acc.pending += r.pendingMinutes;
+                acc.gap += r.gapMinutes;
+                return acc;
+              },
+              { required: 0, local: 0, jira: 0, pending: 0, gap: 0 }
+            );
+            return (
+              <div className="overflow-hidden rounded-2xl border border-[var(--border-main)] bg-[var(--bg-card)] shadow-sm">
+                <div className="grid grid-cols-2 gap-3 border-b border-[var(--border-main)] bg-[var(--bg-subtle)] p-4 sm:grid-cols-5">
+                  <div>
+                    <div className="text-[11px] text-[var(--text-muted)]">
+                      Required
+                    </div>
+                    <div className="text-sm font-semibold tabular-nums text-[var(--text-primary)]">
+                      {formatMinutes(totals.required)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-[var(--text-muted)]">
+                      Local Logged
+                    </div>
+                    <div className="text-sm font-semibold tabular-nums text-sky-500">
+                      {formatMinutes(totals.local)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-[var(--text-muted)]">
+                      Jira Synced
+                    </div>
+                    <div className="text-sm font-semibold tabular-nums text-emerald-500">
+                      {formatMinutes(totals.jira)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-[var(--text-muted)]">
+                      Pending Jira
+                    </div>
+                    <div className="text-sm font-semibold tabular-nums text-amber-500">
+                      {formatMinutes(totals.pending)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-[var(--text-muted)]">
+                      Unlogged Gap
+                    </div>
+                    <div
+                      className={`text-sm font-semibold tabular-nums ${
+                        totals.gap > 0 ? "text-rose-500" : "text-emerald-500"
+                      }`}
+                    >
+                      {formatMinutes(totals.gap)}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-[var(--border-main)] bg-[var(--bg-subtle)] text-[11px] text-[var(--text-muted)]">
+                      <tr>
+                        <th className="px-4 py-2.5">Date</th>
+                        <th className="px-4 py-2.5">Day</th>
+                        <th className="px-4 py-2.5">Status</th>
+                        <th className="px-4 py-2.5">In / Out</th>
+                        <th className="px-4 py-2.5 text-right">Required</th>
+                        <th className="px-4 py-2.5 text-right">Local</th>
+                        <th className="px-4 py-2.5 text-right">Jira</th>
+                        <th className="px-4 py-2.5 text-right">Pending</th>
+                        <th className="px-4 py-2.5 text-right">Gap</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--border-main)]">
+                      {auditData.rows.map((r) => (
+                        <tr
+                          key={r.date}
+                          className={`hover:bg-[var(--bg-hover)] ${
+                            r.gapMinutes > 0 ? "bg-rose-500/5" : ""
+                          }`}
+                        >
+                          <td className="px-4 py-2 font-medium tabular-nums text-[var(--text-primary)]">
+                            {formatShortDate(r.date)}
+                          </td>
+                          <td className="px-4 py-2 text-[var(--text-secondary)]">
+                            {r.dayName}
+                          </td>
+                          <td className="px-4 py-2">
+                            <span
+                              className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${
+                                ATTENDANCE_BADGE[
+                                  r.status as CalendarStatus
+                                ] ?? ""
+                              }`}
+                            >
+                              {r.status}
+                            </span>
+                          </td>
+                          <td className="px-4 py-2 tabular-nums text-[var(--text-muted)]">
+                            {r.checkIn || r.checkOut
+                              ? `${r.checkIn || "—"} · ${r.checkOut || "—"}`
+                              : "—"}
+                          </td>
+                          <td className="px-4 py-2 text-right tabular-nums text-[var(--text-secondary)]">
+                            {formatMinutes(r.requiredMinutes)}
+                          </td>
+                          <td className="px-4 py-2 text-right tabular-nums text-sky-500">
+                            {formatMinutes(r.localMinutes)}
+                          </td>
+                          <td className="px-4 py-2 text-right tabular-nums text-emerald-500">
+                            {formatMinutes(r.jiraMinutes)}
+                          </td>
+                          <td className="px-4 py-2 text-right tabular-nums text-amber-500">
+                            {r.pendingMinutes > 0
+                              ? formatMinutes(r.pendingMinutes)
+                              : "—"}
+                          </td>
+                          <td
+                            className={`px-4 py-2 text-right font-semibold tabular-nums ${
+                              r.gapMinutes > 0
+                                ? "text-rose-500"
+                                : "text-emerald-500"
+                            }`}
+                          >
+                            {r.gapMinutes > 0
+                              ? formatMinutes(r.gapMinutes)
+                              : "0h"}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            );
+          })()}
         </div>
       )}
 

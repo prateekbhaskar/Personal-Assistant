@@ -315,6 +315,38 @@ export async function addJiraWorklog(params: {
   return res.json();
 }
 
+export async function getIssueMyWorklogs(params: {
+  config: JiraConfig;
+  ticketKey: string;
+  accountId: string;
+}): Promise<Array<{ id: string; date: string; minutes: number }>> {
+  const res = await fetch(
+    `${params.config.baseUrl}/rest/api/3/issue/${encodeURIComponent(
+      params.ticketKey
+    )}/worklog?maxResults=100`,
+    {
+      headers: getAuthHeaders(params.config),
+      cache: "no-store",
+    }
+  );
+  if (!res.ok) return [];
+  const json = (await res.json()) as {
+    worklogs?: Array<{
+      id: string;
+      author?: { accountId?: string };
+      started?: string;
+      timeSpentSeconds?: number;
+    }>;
+  };
+  return (json.worklogs ?? [])
+    .filter((wl) => wl.author?.accountId === params.accountId)
+    .map((wl) => ({
+      id: String(wl.id),
+      date: (wl.started ?? "").slice(0, 10),
+      minutes: Math.round((wl.timeSpentSeconds ?? 0) / 60),
+    }));
+}
+
 export interface JiraCachedWorklog {
   worklog_id: string;
   ticket_key: string;

@@ -246,6 +246,39 @@ async function initializeSchema(db: DbAdapter): Promise<void> {
       connected_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS user_notes (
+      user_id TEXT NOT NULL,
+      note_key TEXT NOT NULL,
+      content TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (user_id, note_key)
+    );
+
+    CREATE TABLE IF NOT EXISTS recurring_tasks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id TEXT NOT NULL,
+      task TEXT NOT NULL,
+      ticket TEXT NOT NULL DEFAULT '',
+      comment TEXT NOT NULL DEFAULT '',
+      minutes INTEGER NOT NULL DEFAULT 0,
+      days_of_week TEXT NOT NULL DEFAULT '1,2,3,4,5',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_recurring_user
+      ON recurring_tasks(user_id);
+
+    CREATE TABLE IF NOT EXISTS activity_log (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id TEXT NOT NULL,
+      category TEXT NOT NULL,
+      message TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_activity_user
+      ON activity_log(user_id, id DESC);
   `);
 
   // Backward-compatible column checks for pre-existing local SQLite databases

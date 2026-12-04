@@ -7,6 +7,7 @@ import {
   setGoogleEventId,
 } from "@/lib/calendar-repo";
 import { pullStatusesFromGoogleCalendar } from "@/lib/google-calendar";
+import { logActivity } from "@/lib/activity";
 
 export async function POST(request: NextRequest) {
   const user = await getSessionUser();
@@ -59,6 +60,12 @@ export async function POST(request: NextRequest) {
         await setGoogleEventId(user.userId, it.date, it.googleEventId);
       }
     }
+
+    await logActivity(
+      user.userId,
+      "google",
+      `Pulled ${pulled.items.length} status(es) from Google Calendar (${startDate} to ${endDate})`
+    );
 
     return NextResponse.json({
       ok: true,

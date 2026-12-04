@@ -8,6 +8,7 @@ import {
   upsertCalendarEntry,
 } from "@/lib/calendar-repo";
 import { syncAttendanceStatusToGoogleCalendar } from "@/lib/google-calendar";
+import { logActivity } from "@/lib/activity";
 
 export async function POST(request: NextRequest) {
   const user = await getSessionUser();
@@ -70,6 +71,12 @@ export async function POST(request: NextRequest) {
         errors.push(`${d.date}: ${res.error}`);
       }
     }
+
+    await logActivity(
+      user.userId,
+      "google",
+      `Synced ${workspaceCount + personalCount} day(s) to Google Calendar (${from} to ${to})`
+    );
 
     return NextResponse.json({
       ok: true,

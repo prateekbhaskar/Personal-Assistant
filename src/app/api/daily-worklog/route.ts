@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { createJiraIssue, deleteJiraWorklog, getJiraConfig } from "@/lib/jira";
+import { logActivity } from "@/lib/activity";
 import {
   buildJiraUrl,
   DAILY_STATUSES,
@@ -119,6 +120,7 @@ export async function POST(request: NextRequest) {
           "UPDATE daily_worklog_entries SET ticket = ?, updated_at = ? WHERE user_id = ? AND id = ?"
         )
         .run(created.key, now, user.userId, id);
+      await logActivity(user.userId, "jira", `Created Jira issue ${created.key} from daily task`);
       return NextResponse.json({
         ok: true,
         ticketKey: created.key,
@@ -227,6 +229,7 @@ export async function POST(request: NextRequest) {
 
       if (stmts.length > 0) {
         await db.batch(stmts);
+        await logActivity(user.userId, "import", `Imported ${stmts.length} daily worklog entries from CSV`);
       }
 
       return NextResponse.json({

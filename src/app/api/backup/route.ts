@@ -14,6 +14,7 @@ import {
   saveCycleOverride,
 } from "@/lib/calendar-repo";
 import { getDb } from "@/lib/db";
+import { logActivity } from "@/lib/activity";
 
 export async function GET() {
   const user = await getSessionUser();
@@ -319,6 +320,12 @@ export async function POST(request: NextRequest) {
         dailyWorklogsCount = stmts.length;
       }
     }
+
+    await logActivity(
+      user.userId,
+      "backup",
+      `Restored backup (${entriesCount} days, ${worklogsCount} worklogs, ${dailyWorklogsCount} daily tasks)`
+    );
 
     return NextResponse.json({
       ok: true,
