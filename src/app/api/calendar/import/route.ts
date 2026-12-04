@@ -92,6 +92,12 @@ export async function POST(request: NextRequest) {
     const lcIdx = headerCols.findIndex(
       (h) => h.includes("late") || h === "lc"
     );
+    const creditOverrideIdx = headerCols.findIndex(
+      (h) =>
+        h === "creditoverride" ||
+        h === "credit_override" ||
+        h === "credit override"
+    );
     const noteIdx = headerCols.findIndex((h) => h.includes("note"));
 
     if (dateIdx === -1 || statusIdx === -1) {
@@ -112,6 +118,7 @@ export async function POST(request: NextRequest) {
         checkIn?: string;
         checkOut?: string;
         compOffSourceDate?: string;
+        creditOverride?: number | null;
       }
     >();
     const skipped: string[] = [];
@@ -130,6 +137,12 @@ export async function POST(request: NextRequest) {
         compOffSourceIdx !== -1 ? (cols[compOffSourceIdx] ?? "").trim() : "";
       const compOffSourceDate =
         status === "CO-" && rawSource ? (normalizeDate(rawSource) ?? "") : "";
+      const rawCreditOverride =
+        creditOverrideIdx !== -1 ? (cols[creditOverrideIdx] ?? "").trim() : "";
+      const parsedCreditOverride =
+        rawCreditOverride !== "" && !Number.isNaN(Number(rawCreditOverride))
+          ? Number(rawCreditOverride)
+          : null;
 
       byDate.set(iso, {
         date: iso,
@@ -137,6 +150,7 @@ export async function POST(request: NextRequest) {
         checkIn: inIdx !== -1 ? (cols[inIdx] ?? "").trim() : "",
         checkOut: outIdx !== -1 ? (cols[outIdx] ?? "").trim() : "",
         compOffSourceDate,
+        creditOverride: parsedCreditOverride,
         earlyCheckout: ecIdx !== -1 ? parseBool(cols[ecIdx]) : false,
         lateCheckin: lcIdx !== -1 ? parseBool(cols[lcIdx]) : false,
         note: noteIdx !== -1 ? cols[noteIdx] ?? "" : "",

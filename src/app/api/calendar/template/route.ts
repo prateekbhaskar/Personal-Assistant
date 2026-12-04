@@ -31,6 +31,7 @@ export async function GET(request: NextRequest) {
     "OutTime",
     "EarlyCheckout",
     "LateCheckin",
+    "CreditOverride",
     "Note",
   ];
   const rows = rangeDays.map((d) =>
@@ -43,6 +44,9 @@ export async function GET(request: NextRequest) {
       d.checkOut || "",
       d.earlyCheckout ? "TRUE" : "FALSE",
       d.lateCheckin ? "TRUE" : "FALSE",
+      d.creditOverride !== null && d.creditOverride !== undefined
+        ? d.creditOverride
+        : "",
       `"${(d.note || "").replace(/"/g, '""')}"`,
     ].join(",")
   );

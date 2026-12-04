@@ -387,16 +387,18 @@ export async function batchUpsertEntries(
     checkIn?: string;
     checkOut?: string;
     compOffSourceDate?: string;
+    creditOverride?: number | null;
   }>
 ) {
   const db = await getDb();
   const now = new Date().toISOString();
   const sql = `
     INSERT INTO calendar_entries (user_id, date, status, note, credit_override, early_checkout, late_checkin, check_in, check_out, comp_off_source_date, updated_at)
-    VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(user_id, date) DO UPDATE SET
       status = excluded.status,
       note = excluded.note,
+      credit_override = CASE WHEN excluded.credit_override IS NOT NULL THEN excluded.credit_override ELSE calendar_entries.credit_override END,
       early_checkout = excluded.early_checkout,
       late_checkin = excluded.late_checkin,
       check_in = CASE WHEN excluded.check_in != '' THEN excluded.check_in ELSE calendar_entries.check_in END,
@@ -413,6 +415,9 @@ export async function batchUpsertEntries(
         entry.date,
         entry.status,
         entry.note ?? "",
+        entry.creditOverride !== undefined && entry.creditOverride !== null
+          ? entry.creditOverride
+          : null,
         entry.earlyCheckout ? 1 : 0,
         entry.lateCheckin ? 1 : 0,
         entry.checkIn ?? "",

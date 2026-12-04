@@ -73,10 +73,14 @@ function createAdapter(client: Client): DbAdapter {
     },
     async batch(statements: Array<{ sql: string; args?: InValue[] }>): Promise<void> {
       if (statements.length === 0) return;
-      await client.batch(
-        statements.map((s) => ({ sql: s.sql, args: s.args ?? [] })),
-        "write"
-      );
+      const CHUNK_SIZE = 200;
+      for (let i = 0; i < statements.length; i += CHUNK_SIZE) {
+        const chunk = statements.slice(i, i + CHUNK_SIZE);
+        await client.batch(
+          chunk.map((s) => ({ sql: s.sql, args: s.args ?? [] })),
+          "write"
+        );
+      }
     },
   };
 }

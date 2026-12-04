@@ -1073,6 +1073,7 @@ export default function CalendarDashboard() {
       "Hours",
       "EarlyCheckout",
       "LateCheckin",
+      "CreditOverride",
       "Leave Used",
       "Leave Credit",
       "Balance",
@@ -1094,6 +1095,9 @@ export default function CalendarDashboard() {
           hrs !== null ? hrs : "",
           d.earlyCheckout ? "TRUE" : "FALSE",
           d.lateCheckin ? "TRUE" : "FALSE",
+          d.creditOverride !== null && d.creditOverride !== undefined
+            ? d.creditOverride
+            : "",
           d.leaveUsed,
           d.leaveCredit,
           d.balance,

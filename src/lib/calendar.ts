@@ -107,6 +107,7 @@ export interface ComputedCalendarDay {
   availableCompOffCount: number;
   leaveUsed: number;
   leaveCredit: number;
+  creditOverride: number | null;
   balance: number;
   isWeekend: boolean;
   isMonthEnd: boolean;
@@ -487,6 +488,7 @@ export function buildCalendarTimeline(
       availableCompOffCount: 0,
       leaveUsed,
       leaveCredit,
+      creditOverride: row ? row.credit_override : null,
       balance: runningBalance,
       isWeekend,
       isMonthEnd: isLastDayOfMonth(iso),
