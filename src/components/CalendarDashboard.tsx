@@ -1645,7 +1645,7 @@ export default function CalendarDashboard() {
   return (
     <div className="min-h-screen w-full px-3 py-3 sm:px-5 sm:py-4">
       {/* Unified Personal Assistant Top Bar */}
-      <header className="sticky top-2 z-40 mb-4 flex flex-col gap-2 rounded-2xl border border-[var(--border-main)] bg-[var(--bg-card)] px-4 py-2.5 shadow-md xl:flex-row xl:flex-nowrap xl:items-center xl:justify-between">
+      <header className="z-40 mb-4 flex flex-col gap-2 rounded-2xl border border-[var(--border-main)] bg-[var(--bg-card)] px-3 py-2.5 shadow-md sm:sticky sm:top-2 sm:px-4 xl:flex-row xl:flex-nowrap xl:items-center xl:justify-between">
         <div className="flex min-w-0 items-center gap-3">
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-sky-500 to-indigo-600 text-white shadow-md shadow-sky-500/20">
             <Sparkles className="h-4.5 w-4.5" />
@@ -2235,18 +2235,18 @@ export default function CalendarDashboard() {
                   </div>
                 </div>
 
-                <div className="mb-2 grid grid-cols-[repeat(7,minmax(0,1fr))] gap-1.5 text-center text-xs font-medium text-[var(--text-muted)]">
+                <div className="mb-2 hidden grid-cols-[repeat(7,minmax(0,1fr))] gap-1.5 text-center text-xs font-medium text-[var(--text-muted)] md:grid">
                   {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => (
                     <div key={d} className="py-1">
                       {d}
                     </div>
                   ))}
                 </div>
-                <div className="grid grid-cols-[repeat(7,minmax(0,1fr))] gap-1.5">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-[repeat(7,minmax(0,1fr))] md:gap-1.5">
                   {Array.from({ length: cardLeading }).map((_, idx) => (
                     <div
                       key={`blank-${mKey}-${idx}`}
-                      className="min-h-[124px] min-w-0 rounded-xl border border-[var(--border-main)] bg-[var(--bg-subtle)]"
+                      className="hidden min-h-[124px] min-w-0 rounded-xl border border-[var(--border-main)] bg-[var(--bg-subtle)] md:block"
                     />
                   ))}
                   {mDays.map((day) => {
@@ -2274,6 +2274,9 @@ export default function CalendarDashboard() {
                               }`}
                             >
                               {formatDayMonth(day.date)}
+                            </span>
+                            <span className="text-[10px] font-medium text-[var(--text-muted)] md:hidden">
+                              {day.dayName.slice(0, 3)}
                             </span>
                             {isToday && (
                               <span className="rounded bg-sky-500 px-1 py-0.2 text-[9px] font-bold uppercase text-white">
@@ -4551,7 +4554,7 @@ export default function CalendarDashboard() {
                 <label className="mb-2 block text-xs font-medium text-[var(--text-secondary)]">
                   Required Worklog Hours by Attendance Type
                 </label>
-                <div className="grid grid-cols-4 gap-2">
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                   {STATUS_OPTIONS.map((st) => (
                     <div key={st}>
                       <span className="block text-[10px] font-medium text-[var(--text-muted)]">

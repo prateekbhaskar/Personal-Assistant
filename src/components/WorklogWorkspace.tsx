@@ -1350,7 +1350,7 @@ export default function WorklogWorkspace({
         {/* Quick Add Form */}
         <form
           onSubmit={handleAddDaily}
-          className="grid grid-cols-1 gap-2 rounded-2xl border border-[var(--border-main)] bg-[var(--bg-card)] p-4 shadow-sm md:grid-cols-[2fr_1fr_115px_100px_1.5fr_auto]"
+          className="grid grid-cols-1 gap-2 rounded-2xl border border-[var(--border-main)] bg-[var(--bg-card)] p-4 shadow-sm sm:grid-cols-2 lg:grid-cols-[2fr_1fr_115px_100px_1.5fr_auto]"
         >
           <input
             type="text"
@@ -1995,12 +1995,14 @@ export default function WorklogWorkspace({
             </div>
           </div>
 
-          <div className="mb-1.5 grid grid-cols-7 gap-1.5 text-center text-[10px] font-medium text-[var(--text-muted)]">
-            {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => (
-              <div key={d}>{d}</div>
-            ))}
-          </div>
-          <div className="grid grid-cols-7 gap-1.5">
+          <div className="overflow-x-auto pb-1">
+            <div className="min-w-[440px]">
+              <div className="mb-1.5 grid grid-cols-7 gap-1.5 text-center text-[10px] font-medium text-[var(--text-muted)]">
+                {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => (
+                  <div key={d}>{d}</div>
+                ))}
+              </div>
+              <div className="grid grid-cols-7 gap-1.5">
             {Array.from({ length: miniCalDays.leading }).map((_, i) => (
               <div key={`mc-b-${i}`} className="h-14" />
             ))}
@@ -2055,6 +2057,8 @@ export default function WorklogWorkspace({
                 </button>
               );
             })}
+              </div>
+            </div>
           </div>
         </div>
       )}
@@ -2062,7 +2066,7 @@ export default function WorklogWorkspace({
       {/* Quick Add Worklog Form */}
       <form
         onSubmit={handleAddWorklog}
-        className="grid grid-cols-1 gap-2 rounded-2xl border border-[var(--border-main)] bg-[var(--bg-card)] p-4 shadow-sm md:grid-cols-[140px_110px_130px_160px_1.5fr_1fr_auto]"
+        className="grid grid-cols-1 gap-2 rounded-2xl border border-[var(--border-main)] bg-[var(--bg-card)] p-4 shadow-sm sm:grid-cols-2 xl:grid-cols-[140px_110px_130px_160px_1.5fr_1fr_auto]"
       >
         <input
           type="date"
@@ -2605,7 +2609,7 @@ export default function WorklogWorkspace({
                     </tr>
                     {isExpanded && (
                       <tr className="bg-[var(--bg-subtle)]">
-                        <td colSpan={5} className="px-6 py-3">
+                        <td colSpan={5} className="px-2 py-2 sm:px-6 sm:py-3">
                           <div className="overflow-auto rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)]">
                             <table className="w-full text-left text-[11px]">
                               <thead className="border-b border-[var(--border-main)] text-[var(--text-muted)]">
@@ -2947,7 +2951,7 @@ export default function WorklogWorkspace({
                       </tr>
                       {isExpanded && (
                         <tr className="bg-[var(--bg-subtle)]">
-                          <td colSpan={7} className="px-6 py-3">
+                          <td colSpan={7} className="px-2 py-2 sm:px-6 sm:py-3">
                             {dayEntries.length === 0 ? (
                               <div className="rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)] px-4 py-3 text-center text-[11px] text-[var(--text-muted)]">
                                 No worklog entries logged for{" "}

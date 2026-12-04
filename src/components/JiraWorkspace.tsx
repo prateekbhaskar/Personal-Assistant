@@ -693,7 +693,7 @@ export default function JiraWorkspace({
             )}
           </div>
 
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div>
               <label className="block text-xs font-medium text-[var(--text-secondary)]">
                 Jira Base URL
@@ -1108,7 +1108,7 @@ export default function JiraWorkspace({
                               value={wlComment}
                               onChange={(e) => setWlComment(e.target.value)}
                               placeholder="Worklog comment..."
-                              className="min-w-[220px] flex-1 rounded-lg border border-[var(--border-main)] bg-[var(--bg-card)] px-3 py-1.5 text-xs text-[var(--text-primary)]"
+                              className="w-full flex-1 rounded-lg border border-[var(--border-main)] bg-[var(--bg-card)] px-3 py-1.5 text-xs text-[var(--text-primary)] sm:w-auto sm:min-w-[220px]"
                             />
                             <label className="inline-flex items-center gap-1.5 text-xs text-[var(--text-secondary)]">
                               <input
@@ -1136,7 +1136,7 @@ export default function JiraWorkspace({
                               value={commentText}
                               onChange={(e) => setCommentText(e.target.value)}
                               placeholder={`Add comment to ${t.ticket_key}...`}
-                              className="min-w-[260px] flex-1 rounded-lg border border-[var(--border-main)] bg-[var(--bg-card)] px-3 py-1.5 text-xs text-[var(--text-primary)]"
+                              className="w-full flex-1 rounded-lg border border-[var(--border-main)] bg-[var(--bg-card)] px-3 py-1.5 text-xs text-[var(--text-primary)] sm:w-auto sm:min-w-[260px]"
                             />
                             <button
                               type="button"
