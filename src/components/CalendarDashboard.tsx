@@ -5438,6 +5438,18 @@ export default function CalendarDashboard() {
         open={showActivity}
         onClose={() => setShowActivity(false)}
       />
+
+      <footer className="no-print mx-auto mt-8 flex max-w-7xl flex-wrap items-center justify-between gap-2 border-t border-[var(--border-main)] px-4 py-4 text-xs text-[var(--text-muted)]">
+        <span>
+          &copy; {new Date().getFullYear()} Prateek Bhaskar &ndash; 9867497305
+        </span>
+        <span className="rounded-md border border-[var(--border-main)] bg-[var(--bg-subtle)] px-2 py-0.5 font-mono text-[11px] text-[var(--text-secondary)]">
+          v{process.env.NEXT_PUBLIC_APP_VERSION || "0.1.0"}
+          {process.env.NEXT_PUBLIC_BUILD_SHA
+            ? ` (${process.env.NEXT_PUBLIC_BUILD_SHA})`
+            : ""}
+        </span>
+      </footer>
     </div>
   );
 }
