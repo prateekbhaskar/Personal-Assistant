@@ -134,3 +134,12 @@ dist
 .yarn/build-state.yml
 .yarn/install-state.gz
 .pnp.*
+
+# macOS Finder metadata
+.DS_Store
+**/.DS_Store
+
+# Local SQLite database files
+data/*.db
+data/*.db-shm
+data/*.db-wal

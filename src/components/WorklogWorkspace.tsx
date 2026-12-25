@@ -11,7 +11,6 @@ import {
   ChevronRight,
   Clock,
   CopyPlus,
-  Download,
   ExternalLink,
   Pause,
   Play,
@@ -23,7 +22,6 @@ import {
   Sparkles,
   Square,
   Trash2,
-  Upload,
 } from "lucide-react";
 import type { CalendarStatus } from "@/lib/calendar";
 import JiraTicketModal from "./JiraTicketModal";
@@ -321,8 +319,6 @@ export default function WorklogWorkspace({
   const [showMiniCalendar, setShowMiniCalendar] = useState(false);
   const [miniCalMonth, setMiniCalMonth] = useState(today.slice(0, 7));
   const [creatingJiraId, setCreatingJiraId] = useState<number | null>(null);
-  const dailyCsvInputRef = useRef<HTMLInputElement | null>(null);
-  const wlCsvInputRef = useRef<HTMLInputElement | null>(null);
   const [byDayMissingOnly, setByDayMissingOnly] = useState(false);
   const [expandedTicketLink, setExpandedTicketLink] = useState<string | null>(
     null
@@ -896,89 +892,6 @@ export default function WorklogWorkspace({
     void executeDeleteWorklog(rows, false);
   };
 
-  const exportWorklogCsv = () => {
-    if (!wlData) return;
-    const headers = [
-      "Date",
-      "Type",
-      "Count",
-      "Partner",
-      "Remarks",
-      "Duration",
-      "Link",
-      "Day Total",
-      "Ticket Total",
-      "Jira Worklog ID",
-      "Jira Synced At",
-    ];
-    const lines = [
-      headers.join(","),
-      ...wlData.entries.map((r) =>
-        [
-          r.date,
-          r.type,
-          r.ticketCount,
-          `"${(r.partner || "").replace(/"/g, '""')}"`,
-          `"${(r.remarks || "").replace(/"/g, '""')}"`,
-          formatMinutes(r.minutes),
-          r.link,
-          formatMinutes(r.dayTotalMinutes),
-          formatMinutes(r.ticketTotalMinutes),
-          r.jira_worklog_id || "",
-          r.jira_synced_at || "",
-        ].join(",")
-      ),
-    ];
-    const blob = new Blob([lines.join("\n")], {
-      type: "text/csv;charset=utf-8;",
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `cumulative-worklog-${today}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
-  const exportDailyCsv = () => {
-    if (!dailyData) return;
-    const rowsToExport =
-      dailyScope === "all" ? dailyData.allEntries : dailyData.entries;
-    const headers = [
-      "Date",
-      "Task",
-      "Status",
-      "Ticket",
-      "Comment",
-      "Duration",
-    ];
-    const lines = [
-      headers.join(","),
-      ...rowsToExport.map((r) =>
-        [
-          r.date,
-          `"${(r.task || "").replace(/"/g, '""')}"`,
-          r.status,
-          `"${(r.ticket || "").replace(/"/g, '""')}"`,
-          `"${(r.comment || "").replace(/"/g, '""')}"`,
-          r.minutes > 0 ? formatMinutes(r.minutes) : "0m",
-        ].join(",")
-      ),
-    ];
-    const blob = new Blob([lines.join("\n")], {
-      type: "text/csv;charset=utf-8;",
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download =
-      dailyScope === "all"
-        ? `daily-worklog-all-${today}.csv`
-        : `daily-worklog-${selectedDate}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
   const handleCreateJiraFromDaily = async (id: number) => {
     setCreatingJiraId(id);
     try {
@@ -997,64 +910,6 @@ export default function WorklogWorkspace({
     } finally {
       setCreatingJiraId(null);
     }
-  };
-
-  const handleImportDailyCsv = async (
-    e: React.ChangeEvent<HTMLInputElement>
-  ) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-    const csv = await file.text();
-    const res = await fetch("/api/daily-worklog", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ mode: "import_csv", csv }),
-    });
-    const json = await res.json();
-    if (!res.ok) {
-      setBanner(json.error || "Daily worklog CSV import failed");
-      return;
-    }
-    setBanner(
-      `Imported ${json.importedCount ?? 0} daily task(s)${
-        json.skippedDuplicates
-          ? ` (${json.skippedDuplicates} duplicate(s) skipped)`
-          : ""
-      }.`
-    );
-    await fetchDaily();
-  };
-
-  const handleImportWorklogCsv = async (
-    e: React.ChangeEvent<HTMLInputElement>
-  ) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-    const csv = await file.text();
-    const res = await fetch("/api/worklog", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ mode: "import_csv", csv }),
-    });
-    const json = await res.json();
-    if (!res.ok) {
-      setBanner(json.error || "Worklog CSV import failed");
-      return;
-    }
-    setBanner(
-      `Imported ${json.importedCount ?? 0} worklog(s)${
-        json.dailyCreatedCount
-          ? ` (${json.dailyCreatedCount} added to Daily Worklog)`
-          : ""
-      }${
-        json.skippedDuplicates
-          ? ` (${json.skippedDuplicates} duplicate(s) skipped)`
-          : ""
-      }.`
-    );
-    await Promise.all([fetchWorklog(), fetchDaily()]);
   };
 
   const getRequiredMinutes = useCallback(
@@ -1595,29 +1450,6 @@ export default function WorklogWorkspace({
             >
               Copy Standup / EOD
             </button>
-            <button
-              type="button"
-              onClick={exportDailyCsv}
-              className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-main)] bg-[var(--bg-subtle)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-            >
-              <Download className="h-3.5 w-3.5 text-emerald-500" />
-              Export CSV
-            </button>
-            <button
-              type="button"
-              onClick={() => dailyCsvInputRef.current?.click()}
-              className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-main)] bg-[var(--bg-subtle)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-            >
-              <Upload className="h-3.5 w-3.5 text-sky-500" />
-              Import CSV
-            </button>
-            <input
-              ref={dailyCsvInputRef}
-              type="file"
-              accept=".csv,text/csv"
-              onChange={handleImportDailyCsv}
-              className="hidden"
-            />
           </div>
         </div>
 
@@ -2425,29 +2257,6 @@ export default function WorklogWorkspace({
             <Plus className="h-3.5 w-3.5" />
             Add DSM (30m) + Jira/Gantt (15m)
           </button>
-          <button
-            type="button"
-            onClick={exportWorklogCsv}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-main)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-          >
-            <Download className="h-3.5 w-3.5 text-emerald-500" />
-            Export CSV
-          </button>
-          <button
-            type="button"
-            onClick={() => wlCsvInputRef.current?.click()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-main)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-          >
-            <Upload className="h-3.5 w-3.5 text-sky-500" />
-            Import CSV
-          </button>
-          <input
-            ref={wlCsvInputRef}
-            type="file"
-            accept=".csv,text/csv"
-            onChange={handleImportWorklogCsv}
-            className="hidden"
-          />
         </div>
       </div>
 

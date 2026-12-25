@@ -13,7 +13,6 @@ import {
   Clock,
   Command,
   Download,
-  FileDown,
   History,
   Layers,
   List,
@@ -298,10 +297,8 @@ export default function CalendarDashboard() {
   const [noteDraft, setNoteDraft] = useState("");
   const [editingTimeDate, setEditingTimeDate] = useState<string | null>(null);
 
-  // Bulk & Clear modal state
+  // Bulk modal state
   const [showBulkModal, setShowBulkModal] = useState(false);
-  const [showClearModal, setShowClearModal] = useState(false);
-  const [clearingCalendar, setClearingCalendar] = useState(false);
   const [bulkStart, setBulkStart] = useState("");
   const [bulkEnd, setBulkEnd] = useState("");
   const [bulkStatus, setBulkStatus] = useState<CalendarStatus>("Leave");
@@ -313,7 +310,7 @@ export default function CalendarDashboard() {
   const [showScratchpad, setShowScratchpad] = useState(false);
   const [showActivity, setShowActivity] = useState(false);
   const [settingsTab, setSettingsTab] = useState<
-    "general" | "rules" | "integrations"
+    "general" | "rules" | "integrations" | "backup"
   >("general");
   const [settingsForm, setSettingsForm] = useState<CalendarSettings | null>(
     null
@@ -336,6 +333,27 @@ export default function CalendarDashboard() {
   const [simWfo, setSimWfo] = useState(0);
   const [backupBusy, setBackupBusy] = useState(false);
   const backupFileRef = useRef<HTMLInputElement | null>(null);
+  const [backupSelected, setBackupSelected] = useState<string[]>([
+    "dailyWorklogs",
+    "worklogs",
+    "calendar",
+    "recurringTasks",
+    "notes",
+    "settings",
+  ]);
+  const [backupCounts, setBackupCounts] = useState<Record<string, number> | null>(
+    null
+  );
+  const [backupFeedback, setBackupFeedback] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
+  const [confirmDeleteBackup, setConfirmDeleteBackup] = useState(false);
+  const [pendingImport, setPendingImport] = useState<{
+    fileName: string;
+    parsed: Record<string, unknown>;
+  } | null>(null);
+  const [worklogRefreshKey, setWorklogRefreshKey] = useState(0);
   const [cmdOpen, setCmdOpen] = useState(false);
   const [cmdQuery, setCmdQuery] = useState("");
   const [showPrintReport, setShowPrintReport] = useState(false);
@@ -394,7 +412,6 @@ export default function CalendarDashboard() {
 
   const [visibleGridMonths, setVisibleGridMonths] = useState<string[]>([]);
 
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const gridSliderRef = useRef<HTMLDivElement | null>(null);
   const gridCardRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const summaryCurrentRefs = useRef<Record<string, HTMLTableRowElement | null>>(
@@ -1020,39 +1037,169 @@ export default function CalendarDashboard() {
     }
   };
 
-  const handleRestoreBackup = async (
+  const fetchBackupSummary = useCallback(async () => {
+    try {
+      const res = await fetch("/api/backup?summary=1", { cache: "no-store" });
+      if (res.ok) {
+        const json = await res.json();
+        setBackupCounts(json.counts ?? null);
+      }
+    } catch {
+      // ignore summary fetch error
+    }
+  }, []);
+
+  useEffect(() => {
+    if (showSettingsModal && settingsTab === "backup") {
+      void fetchBackupSummary();
+      setBackupFeedback(null);
+      setConfirmDeleteBackup(false);
+      setPendingImport(null);
+    }
+  }, [showSettingsModal, settingsTab, fetchBackupSummary]);
+
+  const handleExportBackup = async () => {
+    if (backupSelected.length === 0) return;
+    setBackupBusy(true);
+    setBackupFeedback(null);
+    try {
+      const params = new URLSearchParams({
+        sections: backupSelected.join(","),
+      });
+      const res = await fetch(`/api/backup?${params.toString()}`);
+      if (!res.ok) {
+        const json = await res.json().catch(() => ({}));
+        setBackupFeedback({
+          type: "error",
+          text: json.error || "Failed to export backup",
+        });
+        return;
+      }
+      const blob = await res.blob();
+      const cd = res.headers.get("Content-Disposition") || "";
+      const match = cd.match(/filename="([^"]+)"/);
+      const filename =
+        match?.[1] ||
+        `personal-assistant-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+      setBackupFeedback({
+        type: "success",
+        text: `Exported ${backupSelected.length} section(s) to ${filename}.`,
+      });
+    } catch (err) {
+      setBackupFeedback({
+        type: "error",
+        text: err instanceof Error ? err.message : "Export failed",
+      });
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const handleBackupFileSelected = async (
     e: React.ChangeEvent<HTMLInputElement>
   ) => {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
-    setBackupBusy(true);
+    setBackupFeedback(null);
+    setConfirmDeleteBackup(false);
     try {
       const text = await file.text();
       const parsed = JSON.parse(text);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        setBackupFeedback({
+          type: "error",
+          text: "Invalid JSON backup file.",
+        });
+        return;
+      }
+      setPendingImport({
+        fileName: file.name,
+        parsed: parsed as Record<string, unknown>,
+      });
+    } catch (err) {
+      setBackupFeedback({
+        type: "error",
+        text: err instanceof Error ? err.message : "Invalid JSON backup file",
+      });
+    }
+  };
+
+  const handleConfirmRestoreBackup = async () => {
+    if (!pendingImport || backupSelected.length === 0) return;
+    setBackupBusy(true);
+    setBackupFeedback(null);
+    try {
       const res = await fetch("/api/backup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(parsed),
+        body: JSON.stringify({
+          ...pendingImport.parsed,
+          sections: backupSelected,
+        }),
       });
       const json = await res.json();
       if (!res.ok) {
-        setBannerMsg(json.error || "Backup restore failed");
+        setBackupFeedback({
+          type: "error",
+          text: json.error || "Backup restore failed",
+        });
       } else {
-        setShowSettingsModal(false);
-        setBannerMsg(
-          `Restored backup (${json.entriesCount ?? 0} calendar, ${
-            json.worklogsCount ?? 0
-          } worklogs, ${json.dailyWorklogsCount ?? 0} daily tasks, ${
-            json.overridesCount ?? 0
-          } cycle overrides).`
-        );
-        await fetchCalendar();
+        setPendingImport(null);
+        setBackupFeedback({
+          type: "success",
+          text: `Restored & replaced selected sections (${json.entriesCount ?? 0} calendar, ${json.worklogsCount ?? 0} worklogs, ${json.dailyWorklogsCount ?? 0} daily tasks, ${json.recurringTasksCount ?? 0} recurring, ${json.notesCount ?? 0} notes).`,
+        });
+        setWorklogRefreshKey((k) => k + 1);
+        await Promise.all([fetchCalendar(), fetchBackupSummary()]);
       }
     } catch (err) {
-      setBannerMsg(
-        err instanceof Error ? err.message : "Invalid JSON backup file"
-      );
+      setBackupFeedback({
+        type: "error",
+        text: err instanceof Error ? err.message : "Backup restore failed",
+      });
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const handleDeleteSelectedBackup = async () => {
+    if (backupSelected.length === 0) return;
+    setBackupBusy(true);
+    setBackupFeedback(null);
+    try {
+      const res = await fetch("/api/backup", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sections: backupSelected }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setBackupFeedback({
+          type: "error",
+          text: json.error || "Failed to clear selected data",
+        });
+      } else {
+        setConfirmDeleteBackup(false);
+        setUndoDayState(null);
+        setBackupFeedback({
+          type: "success",
+          text: `Cleared ${backupSelected.length} selected section(s).`,
+        });
+        setWorklogRefreshKey((k) => k + 1);
+        await Promise.all([fetchCalendar(), fetchBackupSummary()]);
+      }
+    } catch (err) {
+      setBackupFeedback({
+        type: "error",
+        text: err instanceof Error ? err.message : "Failed to clear data",
+      });
     } finally {
       setBackupBusy(false);
     }
@@ -1156,129 +1303,6 @@ export default function CalendarDashboard() {
     } finally {
       setSavingDate(null);
     }
-  };
-
-  const handleClearCalendar = async (scope: "range" | "all") => {
-    if (!data) return;
-    setClearingCalendar(true);
-    try {
-      const res = await fetch("/api/calendar", {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(
-          scope === "range"
-            ? {
-                scope: "range",
-                startDate: data.activeRange.startDate,
-                endDate: data.activeRange.endDate,
-              }
-            : { scope: "all" }
-        ),
-      });
-      const json = await res.json();
-      if (res.ok) {
-        setShowClearModal(false);
-        setUndoDayState(null);
-        setBannerMsg(
-          scope === "range"
-            ? `Cleared ${json.deletedCount ?? 0} saved calendar entries for ${formatShortDate(data.activeRange.startDate)} – ${formatShortDate(data.activeRange.endDate)}.`
-            : `Cleared all ${json.deletedCount ?? 0} saved calendar entries.`
-        );
-        await fetchCalendar();
-      }
-    } finally {
-      setClearingCalendar(false);
-    }
-  };
-
-  const handleUploadCsv = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const text = await file.text();
-    try {
-      const res = await fetch("/api/calendar/import", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ csv: text }),
-      });
-      const json = await res.json();
-      if (!res.ok) {
-        setBannerMsg(`Upload failed: ${json.error || "Unknown error"}`);
-      } else {
-        setBannerMsg(
-          `Imported ${json.imported} attendance rows${
-            json.skipped?.length ? ` (${json.skipped.length} skipped)` : ""
-          }.`
-        );
-        await fetchCalendar();
-      }
-    } finally {
-      e.target.value = "";
-    }
-  };
-
-  const downloadTemplate = () => {
-    const m = selectedMonth || data?.today.slice(0, 7) || "";
-    window.location.href = `/api/calendar/template?month=${encodeURIComponent(
-      m
-    )}&mode=${monthMode}`;
-  };
-
-  const exportCsv = () => {
-    if (!data) return;
-    const headers = [
-      "Date",
-      "Day",
-      "Sprint",
-      "Cycle",
-      "Status",
-      "CompOffSourceDate",
-      "InTime",
-      "OutTime",
-      "Hours",
-      "EarlyCheckout",
-      "LateCheckin",
-      "CreditOverride",
-      "Leave Used",
-      "Leave Credit",
-      "Balance",
-      "Note",
-    ];
-    const lines = [
-      headers.join(","),
-      ...data.days.map((d) => {
-        const hrs = computeWorkedHours(d.checkIn, d.checkOut);
-        return [
-          d.date,
-          d.dayName,
-          d.sprint,
-          d.paymentCycleKey,
-          d.status,
-          d.compOffSourceDate || "",
-          d.checkIn || "",
-          d.checkOut || "",
-          hrs !== null ? hrs : "",
-          d.earlyCheckout ? "TRUE" : "FALSE",
-          d.lateCheckin ? "TRUE" : "FALSE",
-          d.creditOverride !== null && d.creditOverride !== undefined
-            ? d.creditOverride
-            : "",
-          d.leaveUsed,
-          d.leaveCredit,
-          d.balance,
-          `"${(d.note || "").replace(/"/g, '""')}"`,
-        ].join(",");
-      }),
-    ];
-    const blob = new Blob([lines.join("\n")], {
-      type: "text/csv;charset=utf-8;",
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `calendar-ledger-${data.today}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
   };
 
   const shiftMonth = (
@@ -1862,22 +1886,6 @@ export default function CalendarDashboard() {
           {isCalendarSection && (
             <div className="flex items-center gap-1 border-l border-[var(--border-main)] pl-1.5">
               <button
-                onClick={downloadTemplate}
-                title="Download CSV Template"
-                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-main)] bg-[var(--bg-subtle)] px-2 py-1.5 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
-              >
-                <FileDown className="h-3.5 w-3.5 text-amber-500" />
-                <span className="hidden 2xl:inline">Template</span>
-              </button>
-              <button
-                onClick={() => fileInputRef.current?.click()}
-                title="Import CSV"
-                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-main)] bg-[var(--bg-subtle)] px-2 py-1.5 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
-              >
-                <Upload className="h-3.5 w-3.5 text-sky-500" />
-                <span className="hidden 2xl:inline">Import</span>
-              </button>
-              <button
                 onClick={() => setShowBulkModal(true)}
                 title="Bulk Update Range"
                 className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-main)] bg-[var(--bg-subtle)] px-2 py-1.5 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
@@ -1885,31 +1893,8 @@ export default function CalendarDashboard() {
                 <Layers className="h-3.5 w-3.5 text-purple-500" />
                 <span className="hidden 2xl:inline">Bulk</span>
               </button>
-              <button
-                onClick={exportCsv}
-                title="Export CSV"
-                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-main)] bg-[var(--bg-subtle)] px-2 py-1.5 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
-              >
-                <Download className="h-3.5 w-3.5 text-emerald-500" />
-                <span className="hidden 2xl:inline">Export</span>
-              </button>
-              <button
-                onClick={() => setShowClearModal(true)}
-                title="Clear Calendar"
-                className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2 py-1.5 text-xs font-medium text-rose-500 transition hover:bg-rose-500/20"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                <span className="hidden 2xl:inline">Clear</span>
-              </button>
             </div>
           )}
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".csv,text/csv"
-            onChange={handleUploadCsv}
-            className="hidden"
-          />
           <button
             type="button"
             onClick={() => {
@@ -3167,6 +3152,7 @@ export default function CalendarDashboard() {
       {/* TAB 3: DAILY WORKLOG & TAB 4: CUMULATIVE WORKLOG */}
       {(activeTab === "daily" || activeTab === "worklog") && (
         <WorklogWorkspace
+          key={worklogRefreshKey}
           mode={activeTab === "daily" ? "daily" : "cumulative"}
           today={data.today}
           calendarStatusByDate={calendarStatusByDate}
@@ -4296,11 +4282,12 @@ export default function CalendarDashboard() {
             run: () => setShowSettingsModal(true),
           },
           {
-            id: "export-backup",
-            label: "Download Full Workspace Backup (.json)",
-            hint: "Backup",
+            id: "open-backup",
+            label: "Open Backup & Data Management",
+            hint: "Export, Import & Clear Data",
             run: () => {
-              window.location.href = "/api/backup";
+              setSettingsTab("backup");
+              setShowSettingsModal(true);
             },
           },
         ].filter(
@@ -4486,66 +4473,6 @@ export default function CalendarDashboard() {
         );
       })()}
 
-      {/* CLEAR CALENDAR MODAL */}
-      {showClearModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-          <div className="w-full max-w-md rounded-2xl border border-[var(--border-main)] bg-[var(--bg-card)] p-5 shadow-xl">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Trash2 className="h-4 w-4 text-rose-500" />
-                <h3 className="text-base font-semibold text-[var(--text-primary)]">
-                  Clear Calendar Entries
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowClearModal(false)}
-                className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <p className="mt-2.5 text-xs leading-relaxed text-[var(--text-secondary)]">
-              Remove saved attendance statuses, In/Out times, flags, and notes.
-              Your settings and worklogs are kept intact.
-            </p>
-            <div className="mt-4 space-y-2">
-              <button
-                type="button"
-                disabled={clearingCalendar}
-                onClick={() => handleClearCalendar("range")}
-                className="flex w-full items-center justify-between rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-left text-xs font-medium text-amber-500 transition hover:bg-amber-500/20 disabled:opacity-50"
-              >
-                <span>Clear Active Period Only</span>
-                <span className="text-[11px] opacity-80">
-                  {formatShortDate(data.activeRange.startDate)} –{" "}
-                  {formatShortDate(data.activeRange.endDate)}
-                </span>
-              </button>
-              <button
-                type="button"
-                disabled={clearingCalendar}
-                onClick={() => handleClearCalendar("all")}
-                className="flex w-full items-center justify-between rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-left text-xs font-semibold text-rose-500 transition hover:bg-rose-500/20 disabled:opacity-50"
-              >
-                <span>Clear Entire Calendar</span>
-                <span className="text-[11px] opacity-80">All saved dates</span>
-              </button>
-            </div>
-            <div className="mt-4 flex justify-end">
-              <button
-                type="button"
-                disabled={clearingCalendar}
-                onClick={() => setShowClearModal(false)}
-                className="rounded-lg border border-[var(--border-main)] px-3 py-1.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* SETTINGS MODAL */}
       {showSettingsModal && settingsForm && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
@@ -4571,13 +4498,14 @@ export default function CalendarDashboard() {
                 { id: "general", label: "General & Theme" },
                 { id: "rules", label: "Rules & Limits" },
                 { id: "integrations", label: "Google Calendar" },
+                { id: "backup", label: "Backup" },
               ].map((tab) => (
                 <button
                   key={tab.id}
                   type="button"
                   onClick={() =>
                     setSettingsTab(
-                      tab.id as "general" | "rules" | "integrations"
+                      tab.id as "general" | "rules" | "integrations" | "backup"
                     )
                   }
                   className={`flex-1 rounded-lg px-2.5 py-1.5 font-medium transition ${
@@ -5225,59 +5153,274 @@ export default function CalendarDashboard() {
                 </label>
               </div>
 
-              <div className="border-t border-[var(--border-main)] pt-3">
-                <p className="mb-1 text-xs font-medium text-[var(--text-secondary)]">
-                  Workspace Backup (Settings + Calendar JSON)
-                </p>
-                <p className="mb-2 text-[11px] text-[var(--text-muted)]">
-                  Export or restore all settings, cycle overrides, and calendar
-                  entries (ideal for syncing local ↔ Vercel).
-                </p>
-                <div className="flex flex-wrap items-center gap-2">
-                  <a
-                    href="/api/backup"
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-main)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-                  >
-                    <Download className="h-3.5 w-3.5 text-emerald-500" />
-                    Export Backup (.json)
-                  </a>
-                  <button
-                    type="button"
-                    disabled={backupBusy}
-                    onClick={() => backupFileRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-main)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
-                  >
-                    <Upload className="h-3.5 w-3.5 text-sky-500" />
-                    {backupBusy ? "Restoring..." : "Import Backup (.json)"}
-                  </button>
-                  <input
-                    ref={backupFileRef}
-                    type="file"
-                    accept="application/json,.json"
-                    onChange={handleRestoreBackup}
-                    className="hidden"
-                  />
-                </div>
-              </div>
               </>
+              )}
+
+              {settingsTab === "backup" && (
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="text-xs font-semibold text-[var(--text-primary)]">
+                        Backup &amp; Data Management
+                      </p>
+                      <p className="text-[11px] text-[var(--text-muted)]">
+                        Select sections to export, replace via import, or clear.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const allIds = [
+                          "dailyWorklogs",
+                          "worklogs",
+                          "calendar",
+                          "recurringTasks",
+                          "notes",
+                          "settings",
+                        ];
+                        setBackupSelected((prev) =>
+                          prev.length === allIds.length ? [] : allIds
+                        );
+                        setConfirmDeleteBackup(false);
+                      }}
+                      className="rounded-lg border border-[var(--border-main)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[11px] font-medium text-sky-500 hover:bg-[var(--bg-hover)]"
+                    >
+                      {backupSelected.length === 6
+                        ? "Deselect All"
+                        : "Select All"}
+                    </button>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    {[
+                      {
+                        id: "dailyWorklogs",
+                        label: "Daily Worklog",
+                        desc: "Tasks, statuses, comments & time",
+                        count: backupCounts?.dailyWorklogs,
+                      },
+                      {
+                        id: "worklogs",
+                        label: "Cumulative Worklog",
+                        desc: "Logged entries & Jira sync links",
+                        count: backupCounts?.worklogs,
+                      },
+                      {
+                        id: "calendar",
+                        label: "Calendar / Attendance",
+                        desc: "Day statuses, times & cycle overrides",
+                        count:
+                          backupCounts !== null
+                            ? (backupCounts.calendar ?? 0) +
+                              (backupCounts.cycleOverrides ?? 0)
+                            : undefined,
+                      },
+                      {
+                        id: "recurringTasks",
+                        label: "Recurring Tasks",
+                        desc: "Daily recurring task templates",
+                        count: backupCounts?.recurringTasks,
+                      },
+                      {
+                        id: "notes",
+                        label: "Scratchpad / Notes",
+                        desc: "Pinned & daily scratchpad notes",
+                        count: backupCounts?.notes,
+                      },
+                      {
+                        id: "settings",
+                        label: "Settings",
+                        desc: "App, calendar & Jira settings",
+                        count: backupCounts?.settings,
+                      },
+                    ].map((sec) => {
+                      const checked = backupSelected.includes(sec.id);
+                      return (
+                        <label
+                          key={sec.id}
+                          className={`flex cursor-pointer items-center justify-between rounded-xl border px-3 py-2 transition ${
+                            checked
+                              ? "border-sky-500/40 bg-sky-500/5"
+                              : "border-[var(--border-main)] bg-[var(--bg-subtle)]"
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => {
+                                setBackupSelected((prev) =>
+                                  prev.includes(sec.id)
+                                    ? prev.filter((x) => x !== sec.id)
+                                    : [...prev, sec.id]
+                                );
+                                setConfirmDeleteBackup(false);
+                              }}
+                              className="h-3.5 w-3.5 rounded border-[var(--border-main)] accent-sky-500"
+                            />
+                            <div>
+                              <div className="text-xs font-medium text-[var(--text-primary)]">
+                                {sec.label}
+                              </div>
+                              <div className="text-[11px] text-[var(--text-muted)]">
+                                {sec.desc}
+                              </div>
+                            </div>
+                          </div>
+                          {sec.count !== undefined && (
+                            <span className="rounded-md bg-[var(--bg-card)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
+                              {sec.count}
+                            </span>
+                          )}
+                        </label>
+                      );
+                    })}
+                  </div>
+
+                  {backupFeedback && (
+                    <div
+                      className={`rounded-xl border px-3 py-2 text-xs ${
+                        backupFeedback.type === "error"
+                          ? "border-rose-500/40 bg-rose-500/10 text-rose-500"
+                          : "border-emerald-500/40 bg-emerald-500/10 text-emerald-500"
+                      }`}
+                    >
+                      {backupFeedback.text}
+                    </div>
+                  )}
+
+                  {pendingImport && (
+                    <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
+                      <p className="font-semibold text-amber-500">
+                        Confirm Restore &amp; Replace ({pendingImport.fileName})
+                      </p>
+                      <p className="mt-1 text-[11px] text-[var(--text-secondary)]">
+                        Restoring will <strong>replace</strong> all existing
+                        data in the {backupSelected.length} selected section(s).
+                        Unselected sections will not be modified.
+                      </p>
+                      <div className="mt-2.5 flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={backupBusy || backupSelected.length === 0}
+                          onClick={handleConfirmRestoreBackup}
+                          className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-400 disabled:opacity-50"
+                        >
+                          {backupBusy ? "Restoring..." : "Replace Selected Data"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={backupBusy}
+                          onClick={() => setPendingImport(null)}
+                          className="rounded-lg border border-[var(--border-main)] px-3 py-1.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {confirmDeleteBackup && (
+                    <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-xs">
+                      <p className="font-semibold text-rose-500">
+                        Confirm Permanent Delete
+                      </p>
+                      <p className="mt-1 text-[11px] text-[var(--text-secondary)]">
+                        This will permanently clear all data in the{" "}
+                        {backupSelected.length} selected section(s). This cannot
+                        be undone.
+                      </p>
+                      <div className="mt-2.5 flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={backupBusy || backupSelected.length === 0}
+                          onClick={handleDeleteSelectedBackup}
+                          className="rounded-lg bg-rose-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-400 disabled:opacity-50"
+                        >
+                          {backupBusy ? "Clearing..." : "Yes, Delete Selected"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={backupBusy}
+                          onClick={() => setConfirmDeleteBackup(false)}
+                          className="rounded-lg border border-[var(--border-main)] px-3 py-1.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border-main)] pt-3">
+                    <button
+                      type="button"
+                      disabled={backupBusy || backupSelected.length === 0}
+                      onClick={handleExportBackup}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-500 hover:bg-emerald-500/20 disabled:opacity-50"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      Export Selected
+                    </button>
+                    <button
+                      type="button"
+                      disabled={backupBusy || backupSelected.length === 0}
+                      onClick={() => backupFileRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-1.5 text-xs font-medium text-sky-500 hover:bg-sky-500/20 disabled:opacity-50"
+                    >
+                      <Upload className="h-3.5 w-3.5" />
+                      Import &amp; Replace
+                    </button>
+                    <button
+                      type="button"
+                      disabled={backupBusy || backupSelected.length === 0}
+                      onClick={() => {
+                        setPendingImport(null);
+                        setConfirmDeleteBackup(true);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-500 hover:bg-rose-500/20 disabled:opacity-50"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Delete Selected
+                    </button>
+                    <input
+                      ref={backupFileRef}
+                      type="file"
+                      accept="application/json,.json"
+                      onChange={handleBackupFileSelected}
+                      className="hidden"
+                    />
+                  </div>
+                </div>
               )}
             </div>
 
             <div className="mt-5 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setShowSettingsModal(false)}
-                className="rounded-lg border border-[var(--border-main)] px-3 py-1.5 text-xs text-[var(--text-secondary)]"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={savingDate === "settings"}
-                className="rounded-lg bg-sky-500 px-4 py-1.5 text-xs font-semibold text-white hover:bg-sky-400"
-              >
-                Save Settings
-              </button>
+              {settingsTab === "backup" ? (
+                <button
+                  type="button"
+                  onClick={() => setShowSettingsModal(false)}
+                  className="rounded-lg border border-[var(--border-main)] px-4 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                >
+                  Close
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setShowSettingsModal(false)}
+                    className="rounded-lg border border-[var(--border-main)] px-3 py-1.5 text-xs text-[var(--text-secondary)]"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingDate === "settings"}
+                    className="rounded-lg bg-sky-500 px-4 py-1.5 text-xs font-semibold text-white hover:bg-sky-400"
+                  >
+                    Save Settings
+                  </button>
+                </>
+              )}
             </div>
           </form>
         </div>
