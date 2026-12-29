@@ -17,11 +17,14 @@ import {
   getCalendarSettings,
   getComputedTimeline,
   getGoogleEventId,
+  isDateCycleLocked,
   setGoogleEventId,
   upsertCalendarEntry,
 } from "@/lib/calendar-repo";
 import { syncAttendanceStatusToGoogleCalendar } from "@/lib/google-calendar";
 import { logActivity } from "@/lib/activity";
+import { hasPermission, getUserAccessContext } from "@/lib/org";
+import { emitOrgWebhook } from "@/lib/webhooks";
 
 export async function GET(request: NextRequest) {
   const user = await getSessionUser();
@@ -157,9 +160,15 @@ export async function POST(request: NextRequest) {
     if (!user) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
+    if (!(await hasPermission(user.userId, "attendance.clear"))) {
+      return NextResponse.json({ error: "Action revoked by admin" }, { status: 403 });
+    }
     const body = await request.json();
 
     if (body.mode === "bulk") {
+      if (!(await hasPermission(user.userId, "attendance.bulk_edit"))) {
+        return NextResponse.json({ error: "Action revoked by admin" }, { status: 403 });
+      }
       const { startDate, endDate, status, note, skipWeekends } = body;
       if (!startDate || !endDate || !CALENDAR_STATUSES.includes(status)) {
         return NextResponse.json(
@@ -208,6 +217,15 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       );
     }
+    if (!(await hasPermission(user.userId, "attendance.edit"))) {
+      return NextResponse.json({ error: "Action revoked by admin" }, { status: 403 });
+    }
+    if (await isDateCycleLocked(user.userId, date)) {
+      return NextResponse.json(
+        { error: "This payment cycle is locked/frozen by an admin." },
+        { status: 423 }
+      );
+    }
 
     await upsertCalendarEntry({
       userId: user.userId,
@@ -250,6 +268,13 @@ export async function POST(request: NextRequest) {
     }
 
     await logActivity(user.userId, "attendance", `Marked ${date} as ${status}`);
+    const acc = await getUserAccessContext(user.userId, user.email);
+    await emitOrgWebhook(acc.orgId, "attendance.updated", {
+      userId: user.userId,
+      email: user.email,
+      date,
+      status,
+    });
     return NextResponse.json({ ok: true, googleSync });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Failed to save entry";
@@ -262,6 +287,9 @@ export async function DELETE(request: NextRequest) {
     const user = await getSessionUser();
     if (!user) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    if (!(await hasPermission(user.userId, "attendance.clear"))) {
+      return NextResponse.json({ error: "Action revoked by admin" }, { status: 403 });
     }
     const body = (await request.json().catch(() => ({}))) as {
       scope?: "range" | "all";

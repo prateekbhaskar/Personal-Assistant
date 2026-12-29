@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   AlertTriangle,
   Bell,
+  Building2,
   Calendar as CalendarIcon,
   CheckSquare,
   ChevronDown,
@@ -21,6 +22,7 @@ import {
   Pencil,
   Printer,
   Settings,
+  Shield,
   ShieldCheck,
   Sparkles,
   StickyNote,
@@ -28,11 +30,18 @@ import {
   Trash2,
   TrendingUp,
   Upload,
+  Users,
   X,
 } from "lucide-react";
 import JiraWorkspace from "./JiraWorkspace";
 import WorklogWorkspace from "./WorklogWorkspace";
 import { ActivityDrawer, ScratchpadDrawer } from "./WorkspaceDrawers";
+import { OnboardingWizard } from "./OnboardingWizard";
+import { OrgComparisonModal } from "./OrgComparisonModal";
+import { AdminDashboardModal } from "./AdminDashboardModal";
+import { TeamWorkspaceModal } from "./TeamWorkspaceModal";
+import { ProductivityHubModal } from "./ProductivityHubModal";
+import type { UserAccessContext } from "@/lib/org";
 import {
   addDays,
   computeWorkedHours,
@@ -309,6 +318,22 @@ export default function CalendarDashboard() {
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [showScratchpad, setShowScratchpad] = useState(false);
   const [showActivity, setShowActivity] = useState(false);
+  const [access, setAccess] = useState<UserAccessContext | null>(null);
+  const [showAdminModal, setShowAdminModal] = useState(false);
+  const [showTeamModal, setShowTeamModal] = useState(false);
+  const [showHubModal, setShowHubModal] = useState(false);
+  const [missingCheckoutYesterday, setMissingCheckoutYesterday] = useState<{
+    date: string;
+    checkIn: string;
+    suggestedCheckOut: string;
+  } | null>(null);
+  const [orgOptions, setOrgOptions] = useState<Array<{ id: string; name: string }>>([]);
+  const [deptOptions, setDeptOptions] = useState<
+    Array<{ id: string; orgId: string; name: string }>
+  >([]);
+  const [pendingOrgId, setPendingOrgId] = useState("");
+  const [pendingDeptId, setPendingDeptId] = useState("");
+  const [showOrgCompare, setShowOrgCompare] = useState(false);
   const [settingsTab, setSettingsTab] = useState<
     "general" | "rules" | "integrations" | "backup"
   >("general");
@@ -502,7 +527,18 @@ export default function CalendarDashboard() {
         const json = await res.json();
         if (!cancelled) {
           setAuthUser(json.user ?? null);
+          setAccess(json.access ?? null);
           setGoogleConfigured(Boolean(json.googleConfigured));
+          if (json.user) {
+            fetch("/api/productivity", { cache: "no-store" })
+              .then((r) => (r.ok ? r.json() : null))
+              .then((pj) => {
+                if (pj?.missingCheckoutYesterday) {
+                  setMissingCheckoutYesterday(pj.missingCheckoutYesterday);
+                }
+              })
+              .catch(() => {});
+          }
         }
       } catch {
         if (!cancelled) {
@@ -1699,6 +1735,21 @@ export default function CalendarDashboard() {
     );
   }
 
+  if (authUser && access && !access.onboardingCompleted) {
+    return (
+      <OnboardingWizard
+        userEmail={authUser.email}
+        userName={authUser.name}
+        onComplete={async () => {
+          const meRes = await fetch("/api/auth/me", { cache: "no-store" });
+          const meJson = await meRes.json();
+          setAccess(meJson.access ?? null);
+          await fetchCalendar();
+        }}
+      />
+    );
+  }
+
   if (authLoading || loading || !data) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center gap-5 bg-[var(--bg-app)] px-4">
@@ -1861,16 +1912,10 @@ export default function CalendarDashboard() {
 
         <div className="flex shrink-0 flex-wrap items-center gap-1.5 xl:flex-nowrap">
           <div className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--border-main)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[11px]">
-            <span className="font-semibold text-[var(--text-primary)]">
-              {formatShortDate(data.today)}
-              {data.todayEntry?.dayName ? ` (${data.todayEntry.dayName.slice(0, 3)})` : ""}
-            </span>
-            <span className="text-[var(--text-muted)]">·</span>
             <span className="font-mono font-semibold tabular-nums text-sky-500">
               {new Date(shiftNowMs).toLocaleTimeString([], {
                 hour: "2-digit",
                 minute: "2-digit",
-                second: "2-digit",
               })}
             </span>
             {data.todayEntry && (
@@ -1882,18 +1927,16 @@ export default function CalendarDashboard() {
               </>
             )}
           </div>
-          {renderTopShiftPill()}
-          {isCalendarSection && (
-            <div className="flex items-center gap-1 border-l border-[var(--border-main)] pl-1.5">
-              <button
-                onClick={() => setShowBulkModal(true)}
-                title="Bulk Update Range"
-                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-main)] bg-[var(--bg-subtle)] px-2 py-1.5 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
-              >
-                <Layers className="h-3.5 w-3.5 text-purple-500" />
-                <span className="hidden 2xl:inline">Bulk</span>
-              </button>
-            </div>
+          {!isCalendarSection && renderTopShiftPill()}
+          {isCalendarSection && access?.permissions["attendance.bulk_edit"] !== false && (
+            <button
+              onClick={() => setShowBulkModal(true)}
+              title="Bulk Update Range"
+              className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-main)] bg-[var(--bg-subtle)] px-2 py-1.5 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
+            >
+              <Layers className="h-3.5 w-3.5 text-purple-500" />
+              <span className="hidden xl:inline">Bulk</span>
+            </button>
           )}
           <button
             type="button"
@@ -1907,24 +1950,6 @@ export default function CalendarDashboard() {
             <Command className="h-3.5 w-3.5" />
             <span className="hidden xl:inline text-[10px]">⌘K</span>
           </button>
-          <button
-            type="button"
-            onClick={() => setShowScratchpad(true)}
-            title="Scratchpad & Quick Notes"
-            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-main)] bg-[var(--bg-subtle)] px-2 py-1.5 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
-          >
-            <StickyNote className="h-3.5 w-3.5 text-amber-500" />
-            <span className="hidden 2xl:inline">Notes</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowActivity(true)}
-            title="Recent Activity & Sync Log"
-            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-main)] bg-[var(--bg-subtle)] px-2 py-1.5 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
-          >
-            <History className="h-3.5 w-3.5 text-indigo-400" />
-            <span className="hidden 2xl:inline">Activity</span>
-          </button>
           {isCalendarSection && (
             <button
               type="button"
@@ -1937,7 +1962,20 @@ export default function CalendarDashboard() {
             </button>
           )}
           <button
-            onClick={() => setShowSettingsModal(true)}
+            onClick={() => {
+              setPendingOrgId(access?.orgId ?? "");
+              setPendingDeptId(access?.deptId ?? "");
+              fetch("/api/orgs", { cache: "no-store" })
+                .then((r) => (r.ok ? r.json() : null))
+                .then((j) => {
+                  if (j) {
+                    setOrgOptions(j.organizations ?? []);
+                    setDeptOptions(j.departments ?? []);
+                  }
+                })
+                .catch(() => {});
+              setShowSettingsModal(true);
+            }}
             title="Settings"
             className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-main)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
           >
@@ -1983,6 +2021,64 @@ export default function CalendarDashboard() {
           )}
         </div>
       </header>
+
+      {missingCheckoutYesterday && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-400">
+          <span>
+            Yesterday (<strong>{missingCheckoutYesterday.date}</strong>) has a
+            Check-In ({missingCheckoutYesterday.checkIn}) with no Check-Out.
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={async () => {
+                await fetch("/api/productivity", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    mode: "fix_yesterday_checkout",
+                    date: missingCheckoutYesterday.date,
+                    checkOut: missingCheckoutYesterday.suggestedCheckOut,
+                  }),
+                });
+                setMissingCheckoutYesterday(null);
+                await fetchCalendar();
+              }}
+              className="rounded-lg bg-amber-600 px-3 py-1 text-[11px] font-semibold text-white hover:bg-amber-500"
+            >
+              Auto-fill {missingCheckoutYesterday.suggestedCheckOut}
+            </button>
+            <button
+              type="button"
+              onClick={() => setMissingCheckoutYesterday(null)}
+              className="text-[11px] opacity-75 hover:opacity-100"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
+
+      {access?.policyNeedsReview && access.orgId && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-500/40 bg-indigo-500/10 px-4 py-2.5 text-xs text-indigo-300">
+          <span>
+            <strong>{access.orgName || "Organization"}</strong> updated its
+            rule template. Review &amp; compare changes against your current
+            settings.
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setPendingOrgId(access.orgId ?? "");
+              setPendingDeptId(access.deptId ?? "");
+              setShowOrgCompare(true);
+            }}
+            className="rounded-lg bg-indigo-600 px-3 py-1 text-[11px] font-semibold text-white hover:bg-indigo-500"
+          >
+            Review &amp; Compare
+          </button>
+        </div>
+      )}
 
       {bannerMsg && (
         <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-500">
@@ -2136,6 +2232,56 @@ export default function CalendarDashboard() {
                   <span>{label}</span>
                 </button>
               ))}
+            </div>
+          </div>
+
+          <div className="border-t border-[var(--border-main)] pt-3">
+            <div className="mb-1.5 px-2.5 text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+              Team &amp; Tools
+            </div>
+            <div className="flex flex-wrap gap-1 lg:flex-col">
+              <button
+                type="button"
+                onClick={() => setShowTeamModal(true)}
+                className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              >
+                <Users className="h-4 w-4 shrink-0 text-sky-400" />
+                <span>Team &amp; Approvals</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowHubModal(true)}
+                className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              >
+                <Sparkles className="h-4 w-4 shrink-0 text-amber-400" />
+                <span>Smart Hub</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowScratchpad(true)}
+                className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              >
+                <StickyNote className="h-4 w-4 shrink-0 text-amber-500" />
+                <span>Notes</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowActivity(true)}
+                className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              >
+                <History className="h-4 w-4 shrink-0 text-indigo-400" />
+                <span>Activity Log</span>
+              </button>
+              {access?.permissions["admin.access"] && (
+                <button
+                  type="button"
+                  onClick={() => setShowAdminModal(true)}
+                  className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-indigo-400 transition hover:bg-indigo-500/10"
+                >
+                  <Shield className="h-4 w-4 shrink-0" />
+                  <span>Admin</span>
+                </button>
+              )}
             </div>
           </div>
         </nav>
@@ -3161,6 +3307,7 @@ export default function CalendarDashboard() {
             data.settings.requiredHoursByStatus ?? DEFAULT_REQUIRED_HOURS
           }
           onMarkCompOff={handleMarkCompOff}
+          permissions={access?.permissions}
         />
       )}
 
@@ -4276,6 +4423,51 @@ export default function CalendarDashboard() {
             run: () => setShowActivity(true),
           },
           {
+            id: "open-team",
+            label: "Open Team Availability & Approvals",
+            hint: "Who's In Today & Leave Requests",
+            run: () => setShowTeamModal(true),
+          },
+          {
+            id: "open-hub",
+            label: "Open Smart Hub (Suggestions, Bundles, Forecasting, Handbook)",
+            hint: "Smart Helpers",
+            run: () => setShowHubModal(true),
+          },
+          ...(/^(log|mark)\s+/i.test(cmdQuery.trim())
+            ? [
+                {
+                  id: "nl-quick-cmd",
+                  label: `Run Quick Command: "${cmdQuery.trim()}"`,
+                  hint: "Natural Language Entry",
+                  run: async () => {
+                    const res = await fetch("/api/productivity", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        mode: "nl_command",
+                        text: cmdQuery.trim(),
+                      }),
+                    });
+                    const j = await res.json();
+                    setBannerMsg(j.message || j.error || "Executed");
+                    await fetchCalendar();
+                    setWorklogRefreshKey((k) => k + 1);
+                  },
+                },
+              ]
+            : []),
+          ...(access?.permissions["admin.access"]
+            ? [
+                {
+                  id: "open-admin",
+                  label: "Open Admin Dashboard",
+                  hint: "Orgs, Depts, Roles & Action Permissions",
+                  run: () => setShowAdminModal(true),
+                },
+              ]
+            : []),
+          {
             id: "open-settings",
             label: "Open Settings",
             hint: "Theme, Rules, Backup & Google Calendar",
@@ -4522,6 +4714,57 @@ export default function CalendarDashboard() {
             <div className="mt-4 space-y-3">
               {settingsTab === "general" && (
               <>
+              <div className="rounded-xl border border-[var(--border-main)] bg-[var(--bg-subtle)] p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
+                    <Building2 className="h-3.5 w-3.5 text-indigo-400" />
+                    Organization &amp; Department
+                  </div>
+                  <span className="text-[10px] text-[var(--text-muted)]">
+                    Current: {access?.orgName ?? "Personal Mode"}
+                    {access?.deptName ? ` · ${access.deptName}` : ""}
+                  </span>
+                </div>
+                <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-[1fr_1fr_auto]">
+                  <select
+                    value={pendingOrgId}
+                    onChange={(e) => {
+                      setPendingOrgId(e.target.value);
+                      setPendingDeptId("");
+                    }}
+                    className="rounded-lg border border-[var(--border-main)] bg-[var(--bg-card)] px-2.5 py-1.5 text-xs"
+                  >
+                    <option value="">Personal Mode (None)</option>
+                    {orgOptions.map((o) => (
+                      <option key={o.id} value={o.id}>
+                        {o.name}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={pendingDeptId}
+                    disabled={!pendingOrgId}
+                    onChange={(e) => setPendingDeptId(e.target.value)}
+                    className="rounded-lg border border-[var(--border-main)] bg-[var(--bg-card)] px-2.5 py-1.5 text-xs disabled:opacity-50"
+                  >
+                    <option value="">No Specific Department</option>
+                    {deptOptions
+                      .filter((d) => d.orgId === pendingOrgId)
+                      .map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.name}
+                        </option>
+                      ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => setShowOrgCompare(true)}
+                    className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500"
+                  >
+                    Compare &amp; Apply
+                  </button>
+                </div>
+              </div>
               <div>
                 <label className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)]">
                   <Palette className="h-3.5 w-3.5 text-sky-500" />
@@ -5437,6 +5680,54 @@ export default function CalendarDashboard() {
       <ActivityDrawer
         open={showActivity}
         onClose={() => setShowActivity(false)}
+      />
+
+      <AdminDashboardModal
+        open={showAdminModal}
+        onClose={() => setShowAdminModal(false)}
+        onChanged={async () => {
+          const meRes = await fetch("/api/auth/me", { cache: "no-store" });
+          const meJson = await meRes.json();
+          setAccess(meJson.access ?? null);
+          await fetchCalendar();
+        }}
+      />
+
+      <TeamWorkspaceModal
+        open={showTeamModal}
+        orgName={access?.orgName ?? null}
+        onClose={() => setShowTeamModal(false)}
+        onCalendarUpdated={async () => {
+          await fetchCalendar();
+        }}
+      />
+
+      <ProductivityHubModal
+        open={showHubModal}
+        today={data.today}
+        onClose={() => setShowHubModal(false)}
+        onDataChanged={async () => {
+          await fetchCalendar();
+          setWorklogRefreshKey((k) => k + 1);
+        }}
+      />
+
+      <OrgComparisonModal
+        open={showOrgCompare}
+        orgId={pendingOrgId || null}
+        deptId={pendingDeptId || null}
+        orgName={
+          orgOptions.find((o) => o.id === pendingOrgId)?.name || "Personal Mode"
+        }
+        deptName={deptOptions.find((d) => d.id === pendingDeptId)?.name}
+        onClose={() => setShowOrgCompare(false)}
+        onApplied={async () => {
+          const meRes = await fetch("/api/auth/me", { cache: "no-store" });
+          const meJson = await meRes.json();
+          setAccess(meJson.access ?? null);
+          await fetchCalendar();
+          setShowSettingsModal(false);
+        }}
       />
 
       <footer className="no-print mx-auto mt-8 flex max-w-7xl flex-wrap items-center justify-between gap-2 border-t border-[var(--border-main)] px-4 py-4 text-xs text-[var(--text-muted)]">

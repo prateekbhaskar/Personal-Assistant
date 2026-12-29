@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { cookies } from "next/headers";
 import { getDb } from "./db";
+import { isAdminEmail } from "./org";
 
 export const SESSION_COOKIE_NAME = "pa_session";
 export const OAUTH_STATE_COOKIE_NAME = "pa_oauth_state";
@@ -98,11 +99,16 @@ export async function upsertGoogleUserAndMigrateLegacy(
 ): Promise<void> {
   const db = await getDb();
   const now = new Date().toISOString();
+  const existingAdmin = await db
+    .prepare("SELECT 1 AS ok FROM users WHERE role = 'super_admin' LIMIT 1")
+    .get<{ ok?: number }>();
+  const shouldBeSuperAdmin = isAdminEmail(user.email) || !existingAdmin?.ok;
+
   await db
     .prepare(
       `
-    INSERT INTO users (id, email, name, picture, created_at, last_login_at)
-    VALUES (?, ?, ?, ?, ?, ?)
+    INSERT INTO users (id, email, name, picture, role, created_at, last_login_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       email = excluded.email,
       name = excluded.name,
@@ -110,7 +116,21 @@ export async function upsertGoogleUserAndMigrateLegacy(
       last_login_at = excluded.last_login_at
   `
     )
-    .run(user.userId, user.email, user.name, user.picture, now, now);
+    .run(
+      user.userId,
+      user.email,
+      user.name,
+      user.picture,
+      shouldBeSuperAdmin ? "super_admin" : "member",
+      now,
+      now
+    );
+
+  if (isAdminEmail(user.email)) {
+    await db
+      .prepare("UPDATE users SET role = 'super_admin' WHERE id = ?")
+      .run(user.userId);
+  }
 
   // Claim any pre-auth 'legacy' data for the first user who logs in
   const tables = [
