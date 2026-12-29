@@ -9,6 +9,8 @@ import {
   testJiraConnection,
 } from "@/lib/jira";
 import { logActivity } from "@/lib/activity";
+import { hasPermission, getUserAccessContext } from "@/lib/org";
+import { emitOrgWebhook } from "@/lib/webhooks";
 import {
   buildJiraUrl,
   ComputedWorklogRow,
@@ -101,6 +103,9 @@ export async function POST(request: NextRequest) {
     const now = new Date().toISOString();
 
     if (body.mode === "import_csv") {
+      if (!(await hasPermission(user.userId, "worklog.import_csv"))) {
+        return NextResponse.json({ error: "Action revoked by admin" }, { status: 403 });
+      }
       const csvText = typeof body.csv === "string" ? body.csv : "";
       const lines = csvText
         .split(/\r?\n/)
@@ -297,6 +302,9 @@ export async function POST(request: NextRequest) {
     }
 
     if (body.mode === "push_jira") {
+      if (!(await hasPermission(user.userId, "jira.push_worklog"))) {
+        return NextResponse.json({ error: "Action revoked by admin" }, { status: 403 });
+      }
       const cfg = await getJiraConfig(user.userId);
       if (!cfg.email || !cfg.apiToken) {
         return NextResponse.json(
@@ -421,6 +429,12 @@ export async function POST(request: NextRequest) {
           linkedExistingCount ? `, linked ${linkedExistingCount} existing` : ""
         }${errors.length ? ` (${errors.length} error(s))` : ""}`
       );
+      const acc = await getUserAccessContext(user.userId, user.email);
+      await emitOrgWebhook(acc.orgId, "jira.synced", {
+        userId: user.userId,
+        pushedCount,
+        linkedExistingCount,
+      });
 
       return NextResponse.json({
         ok: errors.length === 0,

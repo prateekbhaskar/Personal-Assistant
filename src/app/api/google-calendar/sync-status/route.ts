@@ -9,11 +9,15 @@ import {
 } from "@/lib/calendar-repo";
 import { syncAttendanceStatusToGoogleCalendar } from "@/lib/google-calendar";
 import { logActivity } from "@/lib/activity";
+import { hasPermission } from "@/lib/org";
 
 export async function POST(request: NextRequest) {
   const user = await getSessionUser();
   if (!user) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  if (!(await hasPermission(user.userId, "gcal.sync"))) {
+    return NextResponse.json({ error: "Action revoked by admin" }, { status: 403 });
   }
 
   try {

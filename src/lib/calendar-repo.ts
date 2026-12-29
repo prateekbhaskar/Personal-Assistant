@@ -1,4 +1,5 @@
 import { getDb } from "./db";
+import { getOrgDeptRuleBundle, getUserAccessContext } from "./org";
 import {
   addDays,
   buildCalendarTimeline,
@@ -13,6 +14,7 @@ import {
   formatIsoDate,
   getEffectivePaymentCycleRange,
   getMonthDateRange,
+  getPaymentCycleKey,
   MonthMode,
   parseIsoDate,
   PaymentCycleOverride,
@@ -28,14 +30,49 @@ export async function getCalendarSettings(
     )
     .get<{ value: string }>(userId);
 
-  if (!row) {
-    return DEFAULT_SETTINGS;
+  const userRow = await db
+    .prepare("SELECT org_id, dept_id FROM users WHERE id = ?")
+    .get<{ org_id: string | null; dept_id: string | null }>(userId);
+
+  const bundle =
+    userRow?.org_id || userRow?.dept_id
+      ? await getOrgDeptRuleBundle(userRow.org_id, userRow.dept_id)
+      : {
+          mergedOrgDeptSettings: {} as Partial<CalendarSettings>,
+          lockedKeys: [] as string[],
+        };
+
+  let personal: Partial<CalendarSettings> = {};
+  if (row) {
+    try {
+      personal = JSON.parse(row.value) as Partial<CalendarSettings>;
+    } catch {
+      personal = {};
+    }
   }
-  try {
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(row.value) };
-  } catch {
-    return DEFAULT_SETTINGS;
+
+  const base: CalendarSettings = {
+    ...DEFAULT_SETTINGS,
+    ...bundle.mergedOrgDeptSettings,
+    ...personal,
+    requiredHoursByStatus: {
+      ...DEFAULT_SETTINGS.requiredHoursByStatus,
+      ...(bundle.mergedOrgDeptSettings.requiredHoursByStatus ?? {}),
+      ...(personal.requiredHoursByStatus ?? {}),
+    },
+  };
+
+  // Enforce locked Org/Dept keys over personal settings
+  for (const k of bundle.lockedKeys) {
+    if (k in bundle.mergedOrgDeptSettings) {
+      const key = k as keyof CalendarSettings;
+      const val = bundle.mergedOrgDeptSettings[key];
+      if (val !== undefined) {
+        (base as unknown as Record<string, unknown>)[key] = val;
+      }
+    }
   }
+  return base;
 }
 
 export async function saveCalendarSettings(
@@ -43,7 +80,12 @@ export async function saveCalendarSettings(
   partial: Partial<CalendarSettings>
 ): Promise<CalendarSettings> {
   const current = await getCalendarSettings(userId);
-  const next: CalendarSettings = { ...current, ...partial };
+  const access = await getUserAccessContext(userId);
+  const sanitized = { ...partial };
+  for (const lockedKey of access.lockedKeys) {
+    delete (sanitized as Record<string, unknown>)[lockedKey];
+  }
+  const next: CalendarSettings = { ...current, ...sanitized };
   const db = await getDb();
   await db
     .prepare(
@@ -54,7 +96,7 @@ export async function saveCalendarSettings(
   `
     )
     .run(userId, JSON.stringify(next));
-  return next;
+  return getCalendarSettings(userId);
 }
 
 export async function getPersistedEntries(
@@ -228,8 +270,51 @@ export async function getComputedTimeline(
     if (pEndRange.endDate > rangeEnd) rangeEnd = pEndRange.endDate;
   }
 
+  const db = await getDb();
+  const userScope = await db
+    .prepare("SELECT org_id, dept_id FROM users WHERE id = ?")
+    .get<{ org_id: string | null; dept_id: string | null }>(userId);
+
+  let effectiveRows = rows;
+  if (userScope?.org_id) {
+    const orgHolidays = await db
+      .prepare(
+        `SELECT date, name FROM org_holidays
+         WHERE org_id = ? AND (dept_id = '' OR dept_id = ?) AND is_optional = 0`
+      )
+      .all<{ date: string; name: string }>(
+        userScope.org_id,
+        userScope.dept_id ?? ""
+      );
+
+    if (orgHolidays.length > 0) {
+      const existingDates = new Set(rows.map((r) => r.date));
+      const extras: CalendarEntryRow[] = [];
+      for (const h of orgHolidays) {
+        if (!existingDates.has(h.date)) {
+          existingDates.add(h.date);
+          extras.push({
+            date: h.date,
+            status: "Holiday",
+            note: h.name,
+            early_checkout: 0,
+            late_checkin: 0,
+            credit_override: null,
+            check_in: "",
+            check_out: "",
+            comp_off_source_date: "",
+            updated_at: "",
+          });
+        }
+      }
+      if (extras.length > 0) {
+        effectiveRows = [...rows, ...extras];
+      }
+    }
+  }
+
   const days = buildCalendarTimeline(
-    rows,
+    effectiveRows,
     settings,
     rangeStart,
     rangeEnd,
@@ -242,6 +327,34 @@ export async function getComputedTimeline(
     activeCycleOverridden,
     activeCycleOverlaps,
   };
+}
+
+export async function isDateCycleLocked(
+  userId: string,
+  dateIso: string
+): Promise<boolean> {
+  const db = await getDb();
+  const userScope = await db
+    .prepare("SELECT org_id, dept_id FROM users WHERE id = ?")
+    .get<{ org_id: string | null; dept_id: string | null }>(userId);
+  if (!userScope?.org_id) return false;
+
+  const settings = await getCalendarSettings(userId);
+  const cycleKey = getPaymentCycleKey(
+    dateIso,
+    settings.paymentCycleStartDay
+  );
+  const lockRow = await db
+    .prepare(
+      `SELECT 1 AS ok FROM cycle_locks
+       WHERE org_id = ? AND (dept_id = '' OR dept_id = ?) AND cycle_key = ? LIMIT 1`
+    )
+    .get<{ ok?: number }>(
+      userScope.org_id,
+      userScope.dept_id ?? "",
+      cycleKey
+    );
+  return Boolean(lockRow?.ok);
 }
 
 export async function upsertCalendarEntry(params: {

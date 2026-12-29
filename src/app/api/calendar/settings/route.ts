@@ -159,6 +159,12 @@ export async function PATCH(request: NextRequest) {
         body.includeCompOffInLeaveQuota
       );
     }
+    if (typeof body.portalName === "string") {
+      patch.portalName = body.portalName.trim();
+    }
+    if (typeof body.portalUrl === "string") {
+      patch.portalUrl = body.portalUrl.trim();
+    }
 
     const updated = await saveCalendarSettings(user.userId, patch);
     return NextResponse.json(updated);

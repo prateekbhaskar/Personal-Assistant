@@ -279,6 +279,168 @@ async function initializeSchema(db: DbAdapter): Promise<void> {
 
     CREATE INDEX IF NOT EXISTS idx_activity_user
       ON activity_log(user_id, id DESC);
+
+    CREATE TABLE IF NOT EXISTS organizations (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      slug TEXT NOT NULL UNIQUE,
+      domain TEXT NOT NULL DEFAULT '',
+      settings_json TEXT NOT NULL DEFAULT '{}',
+      locked_keys_json TEXT NOT NULL DEFAULT '[]',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS departments (
+      id TEXT PRIMARY KEY,
+      org_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      settings_json TEXT NOT NULL DEFAULT '{}',
+      locked_keys_json TEXT NOT NULL DEFAULT '[]',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_departments_org
+      ON departments(org_id);
+
+    CREATE TABLE IF NOT EXISTS org_holidays (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      org_id TEXT NOT NULL,
+      dept_id TEXT NOT NULL DEFAULT '',
+      date TEXT NOT NULL,
+      name TEXT NOT NULL,
+      is_optional INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_org_holidays_scope
+      ON org_holidays(org_id, dept_id, date);
+
+    CREATE TABLE IF NOT EXISTS user_action_overrides (
+      user_id TEXT NOT NULL,
+      action_key TEXT NOT NULL,
+      effect TEXT NOT NULL,
+      updated_by TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (user_id, action_key)
+    );
+
+    CREATE TABLE IF NOT EXISTS admin_audit_log (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      actor_user_id TEXT NOT NULL,
+      actor_email TEXT NOT NULL DEFAULT '',
+      target_type TEXT NOT NULL,
+      target_id TEXT NOT NULL DEFAULT '',
+      action TEXT NOT NULL,
+      details TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_admin_audit_created
+      ON admin_audit_log(id DESC);
+
+    CREATE TABLE IF NOT EXISTS leave_requests (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id TEXT NOT NULL,
+      org_id TEXT NOT NULL DEFAULT '',
+      dept_id TEXT NOT NULL DEFAULT '',
+      start_date TEXT NOT NULL,
+      end_date TEXT NOT NULL,
+      status_type TEXT NOT NULL,
+      reason TEXT NOT NULL DEFAULT '',
+      handover_note TEXT NOT NULL DEFAULT '',
+      approval_status TEXT NOT NULL DEFAULT 'pending',
+      escalation_level INTEGER NOT NULL DEFAULT 1,
+      reviewer_id TEXT DEFAULT NULL,
+      reviewer_note TEXT NOT NULL DEFAULT '',
+      reviewed_at TEXT DEFAULT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_leave_requests_scope
+      ON leave_requests(org_id, dept_id, approval_status);
+
+    CREATE TABLE IF NOT EXISTS delegations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      org_id TEXT NOT NULL DEFAULT '',
+      dept_id TEXT NOT NULL DEFAULT '',
+      from_user_id TEXT NOT NULL,
+      to_user_id TEXT NOT NULL,
+      start_date TEXT NOT NULL,
+      end_date TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS cycle_locks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      org_id TEXT NOT NULL DEFAULT '',
+      dept_id TEXT NOT NULL DEFAULT '',
+      cycle_key TEXT NOT NULL,
+      locked_by TEXT NOT NULL,
+      locked_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_cycle_locks_scope
+      ON cycle_locks(org_id, dept_id, cycle_key);
+
+    CREATE TABLE IF NOT EXISTS invite_codes (
+      code TEXT PRIMARY KEY,
+      org_id TEXT NOT NULL,
+      dept_id TEXT NOT NULL DEFAULT '',
+      role TEXT NOT NULL DEFAULT 'member',
+      created_by TEXT NOT NULL,
+      max_uses INTEGER NOT NULL DEFAULT 0,
+      uses INTEGER NOT NULL DEFAULT 0,
+      expires_at TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS webhooks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      org_id TEXT NOT NULL,
+      url TEXT NOT NULL,
+      secret TEXT NOT NULL DEFAULT '',
+      events_json TEXT NOT NULL DEFAULT '[]',
+      active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS task_bundles (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      items_json TEXT NOT NULL DEFAULT '[]',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS org_policies (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      org_id TEXT NOT NULL,
+      dept_id TEXT NOT NULL DEFAULT '',
+      title TEXT NOT NULL,
+      content_md TEXT NOT NULL DEFAULT '',
+      updated_by TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS custom_leave_types (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      org_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      annual_quota REAL NOT NULL DEFAULT 0,
+      carry_forward_cap REAL NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS allowance_rules (
+      org_id TEXT PRIMARY KEY,
+      wfo_daily_rate REAL NOT NULL DEFAULT 0,
+      wfh_monthly_stipend REAL NOT NULL DEFAULT 0,
+      currency TEXT NOT NULL DEFAULT 'INR',
+      updated_at TEXT NOT NULL
+    );
   `);
 
   // Backward-compatible column checks for pre-existing local SQLite databases
@@ -299,6 +461,20 @@ async function initializeSchema(db: DbAdapter): Promise<void> {
   await ensureColumn(db, "jira_tickets_cache", "time_spent_seconds", "INTEGER NOT NULL DEFAULT 0");
   await ensureColumn(db, "jira_tickets_cache", "start_date", "TEXT NOT NULL DEFAULT ''");
   await ensureColumn(db, "jira_tickets_cache", "due_date", "TEXT NOT NULL DEFAULT ''");
+  await ensureColumn(db, "users", "org_id", "TEXT DEFAULT NULL");
+  await ensureColumn(db, "users", "dept_id", "TEXT DEFAULT NULL");
+  await ensureColumn(db, "users", "role", "TEXT NOT NULL DEFAULT 'member'");
+  await ensureColumn(db, "users", "onboarding_completed", "INTEGER NOT NULL DEFAULT 0");
+  await ensureColumn(db, "users", "policy_ack_at", "TEXT NOT NULL DEFAULT ''");
+  await ensureColumn(db, "users", "employment_type", "TEXT NOT NULL DEFAULT 'full_time'");
+  await ensureColumn(db, "users", "offboarded", "INTEGER NOT NULL DEFAULT 0");
+  await ensureColumn(db, "organizations", "logo_url", "TEXT NOT NULL DEFAULT ''");
+  await ensureColumn(db, "organizations", "brand_color", "TEXT NOT NULL DEFAULT ''");
+
+  // Grandfather pre-existing users who already saved calendar_settings
+  await db.exec(
+    "UPDATE users SET onboarding_completed = 1 WHERE onboarding_completed = 0 AND id IN (SELECT user_id FROM calendar_settings WHERE key = 'config');"
+  );
 
   await db.exec(
     "CREATE INDEX IF NOT EXISTS idx_daily_worklog_user_date ON daily_worklog_entries(user_id, date);"

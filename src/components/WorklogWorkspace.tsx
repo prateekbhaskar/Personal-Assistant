@@ -195,6 +195,7 @@ interface Props {
   >;
   requiredHoursByStatus: Record<CalendarStatus, number>;
   onMarkCompOff: (date: string) => Promise<void>;
+  permissions?: Record<string, boolean>;
 }
 
 export default function WorklogWorkspace({
@@ -204,7 +205,9 @@ export default function WorklogWorkspace({
   dayMetaByDate,
   requiredHoursByStatus,
   onMarkCompOff,
+  permissions,
 }: Props) {
+  const can = (k: string) => !permissions || permissions[k] !== false;
   const [selectedDate, setSelectedDate] = useState(today);
   const [banner, setBanner] = useState<string | null>(null);
 
@@ -2808,7 +2811,7 @@ export default function WorklogWorkspace({
                       >
                         ✓ Synced
                       </span>
-                    ) : pushable ? (
+                    ) : pushable && can("jira.push_worklog") ? (
                       <button
                         type="button"
                         disabled={pushingJira}
@@ -3341,7 +3344,7 @@ export default function WorklogWorkspace({
                           className="whitespace-nowrap px-4 py-2.5 text-right"
                           onClick={(e) => e.stopPropagation()}
                         >
-                          {dayPending.length > 0 ? (
+                          {dayPending.length > 0 && can("jira.push_worklog") ? (
                             <button
                               type="button"
                               disabled={pushingJira}
