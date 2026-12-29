@@ -1927,7 +1927,7 @@ export default function CalendarDashboard() {
               </>
             )}
           </div>
-          {!isCalendarSection && renderTopShiftPill()}
+          {renderTopShiftPill()}
           {isCalendarSection && access?.permissions["attendance.bulk_edit"] !== false && (
             <button
               onClick={() => setShowBulkModal(true)}
