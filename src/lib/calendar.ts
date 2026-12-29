@@ -41,6 +41,8 @@ export interface CalendarSettings {
   maxLeaveCarryForward: number;
   includeCompOffInLeaveQuota: boolean;
   requiredHoursByStatus: Record<CalendarStatus, number>;
+  portalName?: string;
+  portalUrl?: string;
 }
 
 export const DEFAULT_REQUIRED_HOURS: Record<CalendarStatus, number> = {

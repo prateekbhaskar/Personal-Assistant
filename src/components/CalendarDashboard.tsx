@@ -3588,6 +3588,40 @@ export default function CalendarDashboard() {
                       )}
                     </div>
                   )}
+                  <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-[var(--border-main)] pt-2 text-[11px]">
+                    {data.settings.portalUrl ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const w = 1120;
+                          const h = 780;
+                          const left = Math.max(0, Math.round((window.screen.width - w) / 2));
+                          const top = Math.max(0, Math.round((window.screen.height - h) / 2));
+                          window.open(
+                            data.settings.portalUrl,
+                            "hrPortalPopup",
+                            `width=${w},height=${h},left=${left},top=${top},location=yes,resizable=yes,scrollbars=yes`
+                          );
+                        }}
+                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-sky-500/30 bg-sky-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-sky-400 transition hover:bg-sky-500/20"
+                      >
+                        <span>
+                          Open {data.settings.portalName?.trim() || "HR Portal"} ↗
+                        </span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSettingsTab("integrations");
+                          setShowSettingsModal(true);
+                        }}
+                        className="text-[11px] text-[var(--text-muted)] hover:text-sky-400"
+                      >
+                        + Add HR Portal shortcut (Spine, Keka, etc.)
+                      </button>
+                    )}
+                  </div>
                 </div>
               );
             })()}
@@ -5164,6 +5198,41 @@ export default function CalendarDashboard() {
               )}
 
               {settingsTab === "integrations" && (
+              <>
+              <div className="mb-3 rounded-xl border border-[var(--border-main)] bg-[var(--bg-subtle)] p-3">
+                <p className="text-xs font-semibold text-[var(--text-primary)]">
+                  HR / Attendance Portal Popup
+                </p>
+                <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                  Opens your HR portal (Spine HR, Keka, Darwinbox, etc.) in a quick popup window from Today&apos;s Shift.
+                </p>
+                <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <input
+                    type="text"
+                    placeholder="Portal Name (e.g. Spine HR)"
+                    value={settingsForm.portalName ?? ""}
+                    onChange={(e) =>
+                      setSettingsForm({
+                        ...settingsForm,
+                        portalName: e.target.value,
+                      })
+                    }
+                    className="rounded-lg border border-[var(--border-main)] bg-[var(--bg-card)] px-2.5 py-1.5 text-xs"
+                  />
+                  <input
+                    type="url"
+                    placeholder="Portal URL (https://...)"
+                    value={settingsForm.portalUrl ?? ""}
+                    onChange={(e) =>
+                      setSettingsForm({
+                        ...settingsForm,
+                        portalUrl: e.target.value,
+                      })
+                    }
+                    className="rounded-lg border border-[var(--border-main)] bg-[var(--bg-card)] px-2.5 py-1.5 text-xs"
+                  />
+                </div>
+              </div>
               <div className="rounded-xl border border-[var(--border-main)] bg-[var(--bg-subtle)] p-3">
                 <div className="flex items-center justify-between gap-2">
                   <div>
@@ -5293,6 +5362,7 @@ export default function CalendarDashboard() {
                   </div>
                 )}
               </div>
+              </>
               )}
 
               {settingsTab === "general" && (
