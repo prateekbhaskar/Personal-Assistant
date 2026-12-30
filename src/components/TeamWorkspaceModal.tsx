@@ -178,7 +178,7 @@ export function TeamWorkspaceModal({
 
   return (
     <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs">
-      <div className="flex h-[88vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-[var(--border-main)] bg-[var(--bg-card)] shadow-2xl">
+      <div className="animate-pa-pop flex h-[88vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-[var(--border-main)] bg-[var(--bg-card)] shadow-2xl">
         <div className="flex items-center justify-between border-b border-[var(--border-main)] px-5 py-3.5">
           <div className="flex items-center gap-2.5">
             <Users className="h-5 w-5 text-sky-400" />

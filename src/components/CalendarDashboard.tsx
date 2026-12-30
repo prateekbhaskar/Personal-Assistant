@@ -18,6 +18,7 @@ import {
   Layers,
   List,
   LogOut,
+  Menu,
   Palette,
   Pencil,
   Printer,
@@ -322,6 +323,7 @@ export default function CalendarDashboard() {
   const [showAdminModal, setShowAdminModal] = useState(false);
   const [showTeamModal, setShowTeamModal] = useState(false);
   const [showHubModal, setShowHubModal] = useState(false);
+  const [showMobileMenu, setShowMobileMenu] = useState(false);
   const [missingCheckoutYesterday, setMissingCheckoutYesterday] = useState<{
     date: string;
     checkIn: string;
@@ -1887,11 +1889,19 @@ export default function CalendarDashboard() {
   const isCalendarSection = activeTab === "grid" || activeTab === "summaries";
 
   return (
-    <div className="min-h-screen w-full px-3 py-3 sm:px-5 sm:py-4">
+    <div className="min-h-screen w-full px-3 py-3 pb-24 sm:px-5 sm:py-4 lg:pb-6">
       {/* Unified Personal Assistant Top Bar */}
-      <header className="no-print z-40 mb-4 flex flex-col gap-2 rounded-2xl border border-[var(--border-main)] bg-[var(--bg-card)] px-3 py-2.5 shadow-md sm:sticky sm:top-2 sm:px-4 xl:flex-row xl:flex-nowrap xl:items-center xl:justify-between">
-        <div className="flex min-w-0 items-center gap-3">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-sky-500 to-indigo-600 text-white shadow-md shadow-sky-500/20">
+      <header className="no-print z-40 mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--border-main)] bg-[var(--bg-card)]/90 px-3 py-2.5 shadow-sm backdrop-blur-md sm:sticky sm:top-2 sm:px-4 xl:flex-nowrap">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setShowMobileMenu(true)}
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--border-main)] bg-[var(--bg-subtle)] text-[var(--text-primary)] lg:hidden"
+            aria-label="Open menu"
+          >
+            <Menu className="h-4 w-4" />
+          </button>
+          <div className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-sky-500 to-indigo-600 text-white shadow-md shadow-sky-500/20 lg:flex">
             <Sparkles className="h-4.5 w-4.5" />
           </div>
           <div className="min-w-0">
@@ -2081,7 +2091,7 @@ export default function CalendarDashboard() {
       )}
 
       {bannerMsg && (
-        <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-500">
+        <div className="animate-pa-fade-up mb-4 flex items-center justify-between gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-500">
           <span>{bannerMsg}</span>
           <div className="flex items-center gap-2">
             {undoDayState && (
@@ -2180,8 +2190,8 @@ export default function CalendarDashboard() {
 
       {/* App Shell: Left Navigation Rail + Main Workspace */}
       <div className="no-print flex flex-col gap-4 lg:grid lg:grid-cols-[196px_minmax(0,1fr)] lg:items-start">
-        {/* Left Navigation Rail */}
-        <nav className="flex flex-col gap-3 rounded-2xl border border-[var(--border-main)] bg-[var(--bg-card)] p-3 shadow-sm lg:sticky lg:top-[76px]">
+        {/* Left Navigation Rail (Desktop) */}
+        <nav className="hidden flex-col gap-3 rounded-2xl border border-[var(--border-main)] bg-[var(--bg-card)] p-3 shadow-sm lg:sticky lg:top-[76px] lg:flex">
           <div>
             <div className="mb-1.5 px-2.5 text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
               Workspace
@@ -2297,7 +2307,7 @@ export default function CalendarDashboard() {
           <div className="min-w-0">
             {/* Today Quick Action Banner (Calendar & Summaries only) */}
             {isCalendarSection && (
-              <section className="mb-4 rounded-2xl border border-[var(--border-main)] bg-[var(--bg-card)] p-4 shadow-sm">
+              <section className="mb-4 rounded-2xl border border-[var(--border-main)] bg-gradient-to-br from-[var(--bg-card)] via-[var(--bg-card)] to-sky-500/[0.04] p-4 shadow-sm">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <div className="flex items-center gap-2">
@@ -2597,12 +2607,12 @@ export default function CalendarDashboard() {
                     return (
                       <div
                         key={day.date}
-                        className={`flex min-h-[124px] min-w-0 flex-col justify-between rounded-xl border border-l-[3px] p-2 transition hover:shadow-sm ${
+                        className={`pa-card-hover flex min-h-[124px] min-w-0 flex-col justify-between rounded-xl border border-l-[3px] p-2.5 ${
                           STATUS_ACCENT[day.status]
                         } ${
                           isToday
-                            ? "border-sky-500/80 ring-2 ring-sky-500/25 bg-sky-500/5"
-                            : "border-[var(--border-main)] bg-[var(--bg-subtle)]"
+                            ? "border-sky-500/70 ring-2 ring-sky-500/20 bg-sky-500/[0.06]"
+                            : "border-[var(--border-main)] bg-[var(--bg-subtle)]/70 hover:bg-[var(--bg-card)] hover:shadow-sm"
                         }`}
                       >
                         <div className="flex items-center justify-between gap-1">
@@ -3297,18 +3307,20 @@ export default function CalendarDashboard() {
       )}
       {/* TAB 3: DAILY WORKLOG & TAB 4: CUMULATIVE WORKLOG */}
       {(activeTab === "daily" || activeTab === "worklog") && (
-        <WorklogWorkspace
-          key={worklogRefreshKey}
-          mode={activeTab === "daily" ? "daily" : "cumulative"}
-          today={data.today}
-          calendarStatusByDate={calendarStatusByDate}
-          dayMetaByDate={dayMetaByDate}
-          requiredHoursByStatus={
-            data.settings.requiredHoursByStatus ?? DEFAULT_REQUIRED_HOURS
-          }
-          onMarkCompOff={handleMarkCompOff}
-          permissions={access?.permissions}
-        />
+        <div key={activeTab} className="animate-pa-fade-up">
+          <WorklogWorkspace
+            key={worklogRefreshKey}
+            mode={activeTab === "daily" ? "daily" : "cumulative"}
+            today={data.today}
+            calendarStatusByDate={calendarStatusByDate}
+            dayMetaByDate={dayMetaByDate}
+            requiredHoursByStatus={
+              data.settings.requiredHoursByStatus ?? DEFAULT_REQUIRED_HOURS
+            }
+            onMarkCompOff={handleMarkCompOff}
+            permissions={access?.permissions}
+          />
+        </div>
       )}
 
       {/* TAB 5: JIRA CLOUD INTEGRATION */}
@@ -5811,6 +5823,236 @@ export default function CalendarDashboard() {
             : ""}
         </span>
       </footer>
+
+      {/* Mobile Bottom Navigation Bar */}
+      <nav
+        aria-label="Mobile Navigation"
+        className="no-print fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-[var(--border-main)] bg-[var(--bg-card)]/95 px-1 py-1.5 backdrop-blur-md lg:hidden"
+      >
+        {[
+          { key: "daily", label: "Daily", icon: CheckSquare },
+          { key: "worklog", label: "Worklog", icon: Clock },
+          { key: "jira", label: "Jira", icon: Ticket },
+          { key: "grid", label: "Calendar", icon: CalendarIcon },
+          { key: "summaries", label: "Summary", icon: TrendingUp },
+        ].map(({ key, label, icon: Icon }) => {
+          const active = activeTab === key;
+          return (
+            <button
+              key={`mob-${key}`}
+              type="button"
+              onClick={() => setActiveTab(key as TabKey)}
+              className={`flex flex-col items-center justify-center gap-0.5 rounded-xl py-1 text-[10px] font-medium transition ${
+                active
+                  ? "text-sky-500"
+                  : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              <Icon className={`h-4 w-4 ${active ? "scale-110" : ""}`} />
+              <span>{label}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Mobile Tools Slide-Over Drawer */}
+      {showMobileMenu && (
+        <div
+          className="no-print fixed inset-0 z-50 flex bg-black/60 backdrop-blur-xs lg:hidden"
+          onClick={() => setShowMobileMenu(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="animate-pa-fade-up flex h-full w-72 flex-col justify-between overflow-y-auto border-r border-[var(--border-main)] bg-[var(--bg-card)] p-4 shadow-2xl"
+          >
+            <div className="space-y-4">
+              <div className="flex items-center justify-between border-b border-[var(--border-main)] pb-3">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="h-4 w-4 text-sky-500" />
+                  <span className="text-sm font-semibold text-[var(--text-primary)]">
+                    Personal Assistant
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowMobileMenu(false)}
+                  className="rounded-lg p-1 text-[var(--text-muted)]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div>
+                <div className="mb-1 px-2 text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                  Navigation
+                </div>
+                <div className="flex flex-col gap-0.5">
+                  {[
+                    { key: "daily", label: "Daily Worklog", icon: CheckSquare },
+                    { key: "worklog", label: "Worklog", icon: Clock },
+                    { key: "jira", label: "Jira", icon: Ticket },
+                    { key: "grid", label: "Calendar", icon: CalendarIcon },
+                    { key: "summaries", label: "Summaries", icon: TrendingUp },
+                  ].map(({ key, label, icon: Icon }) => (
+                    <button
+                      key={`drawer-${key}`}
+                      type="button"
+                      onClick={() => {
+                        setActiveTab(key as TabKey);
+                        setShowMobileMenu(false);
+                      }}
+                      className={`flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium ${
+                        activeTab === key
+                          ? "bg-sky-500/15 text-sky-500"
+                          : "text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                      }`}
+                    >
+                      <Icon className="h-4 w-4" />
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="border-t border-[var(--border-main)] pt-3">
+                <div className="mb-1 px-2 text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                  Team &amp; Tools
+                </div>
+                <div className="flex flex-col gap-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMobileMenu(false);
+                      setShowTeamModal(true);
+                    }}
+                    className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                  >
+                    <Users className="h-4 w-4 text-sky-400" />
+                    Team &amp; Approvals
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMobileMenu(false);
+                      setShowHubModal(true);
+                    }}
+                    className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                  >
+                    <Sparkles className="h-4 w-4 text-amber-400" />
+                    Smart Hub
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMobileMenu(false);
+                      setShowScratchpad(true);
+                    }}
+                    className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                  >
+                    <StickyNote className="h-4 w-4 text-amber-500" />
+                    Notes &amp; Scratchpad
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMobileMenu(false);
+                      setShowActivity(true);
+                    }}
+                    className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                  >
+                    <History className="h-4 w-4 text-indigo-400" />
+                    Activity Log
+                  </button>
+                  {access?.permissions["admin.access"] && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMobileMenu(false);
+                        setShowAdminModal(true);
+                      }}
+                      className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-indigo-400 hover:bg-indigo-500/10"
+                    >
+                      <Shield className="h-4 w-4" />
+                      Admin Dashboard
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="border-t border-[var(--border-main)] pt-3">
+                <div className="mb-1 px-2 text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                  Actions
+                </div>
+                <div className="flex flex-col gap-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMobileMenu(false);
+                      setCmdOpen(true);
+                      setCmdQuery("");
+                    }}
+                    className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                  >
+                    <Command className="h-4 w-4 text-sky-400" />
+                    Command Palette (⌘K)
+                  </button>
+                  {access?.permissions["attendance.bulk_edit"] !== false && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMobileMenu(false);
+                        setShowBulkModal(true);
+                      }}
+                      className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                    >
+                      <Layers className="h-4 w-4 text-purple-500" />
+                      Bulk Update Range
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMobileMenu(false);
+                      setShowPrintReport(true);
+                    }}
+                    className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                  >
+                    <Printer className="h-4 w-4 text-indigo-500" />
+                    Print Cycle Report
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMobileMenu(false);
+                      setShowSettingsModal(true);
+                    }}
+                    className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                  >
+                    <Settings className="h-4 w-4 text-[var(--text-muted)]" />
+                    Settings
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {authUser && (
+              <div className="mt-4 flex items-center justify-between border-t border-[var(--border-main)] pt-3 text-xs">
+                <span className="truncate font-medium text-[var(--text-primary)]">
+                  {authUser.name || authUser.email}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-rose-400 hover:bg-rose-500/10"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  Sign Out
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

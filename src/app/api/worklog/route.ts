@@ -7,6 +7,7 @@ import {
   getIssueMyWorklogs,
   getJiraConfig,
   testJiraConnection,
+  updateJiraWorklog,
 } from "@/lib/jira";
 import { logActivity } from "@/lib/activity";
 import { hasPermission, getUserAccessContext } from "@/lib/org";
@@ -543,7 +544,7 @@ export async function PATCH(request: NextRequest) {
     const db = await getDb();
     const existing = await db
       .prepare(
-        "SELECT date, type, partner, remarks, minutes, link FROM worklog_entries WHERE user_id = ? AND id = ?"
+        "SELECT date, type, partner, remarks, minutes, link, jira_worklog_id FROM worklog_entries WHERE user_id = ? AND id = ?"
       )
       .get<{
         date: string;
@@ -552,6 +553,7 @@ export async function PATCH(request: NextRequest) {
         remarks: string;
         minutes: number;
         link: string;
+        jira_worklog_id: string | null;
       }>(user.userId, id);
 
     if (!existing) {
@@ -642,7 +644,46 @@ export async function PATCH(request: NextRequest) {
         );
     }
 
-    return NextResponse.json({ ok: true });
+    let jiraUpdated = false;
+    let jiraError: string | undefined;
+    if (
+      existing.jira_worklog_id &&
+      existing.jira_worklog_id !== "synced" &&
+      nextMinutes > 0
+    ) {
+      const ticketKey = extractTicketKey(nextLink);
+      if (/^[A-Z]+-\d+$/i.test(ticketKey)) {
+        try {
+          const cfg = await getJiraConfig(user.userId);
+          if (cfg.email && cfg.apiToken) {
+            await updateJiraWorklog({
+              config: cfg,
+              ticketKey,
+              worklogId: existing.jira_worklog_id,
+              minutes: nextMinutes,
+              comment: nextRemarks || ticketKey,
+              startedDate: nextDate,
+            });
+            await db
+              .prepare(
+                "UPDATE worklog_entries SET jira_synced_at = ? WHERE user_id = ? AND id = ?"
+              )
+              .run(nowIso, user.userId, id);
+            jiraUpdated = true;
+            await logActivity(
+              user.userId,
+              "jira",
+              `Updated Jira worklog on ${ticketKey} (${nextDate})`
+            );
+          }
+        } catch (err) {
+          jiraError =
+            err instanceof Error ? err.message : "Jira worklog update failed";
+        }
+      }
+    }
+
+    return NextResponse.json({ ok: true, jiraUpdated, jiraError });
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "Failed to update worklog";

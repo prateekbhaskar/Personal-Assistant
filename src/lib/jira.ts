@@ -315,6 +315,47 @@ export async function addJiraWorklog(params: {
   return res.json();
 }
 
+export async function updateJiraWorklog(params: {
+  config: JiraConfig;
+  ticketKey: string;
+  worklogId: string;
+  minutes: number;
+  comment: string;
+  startedDate?: string;
+}) {
+  const seconds = Math.max(60, Math.round(params.minutes * 60));
+  const started = params.startedDate
+    ? `${params.startedDate}T09:30:00.000+0530`
+    : undefined;
+  const payload: Record<string, unknown> = {
+    timeSpentSeconds: seconds,
+  };
+  if (params.comment.trim()) {
+    payload.comment = toAdf(params.comment.trim());
+  }
+  if (started) {
+    payload.started = started;
+  }
+
+  const res = await fetch(
+    `${params.config.baseUrl}/rest/api/3/issue/${encodeURIComponent(
+      params.ticketKey
+    )}/worklog/${encodeURIComponent(params.worklogId)}`,
+    {
+      method: "PUT",
+      headers: getAuthHeaders(params.config),
+      body: JSON.stringify(payload),
+    }
+  );
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(
+      `Jira worklog update failed (${res.status}): ${text.slice(0, 200)}`
+    );
+  }
+  return res.json();
+}
+
 export async function getIssueMyWorklogs(params: {
   config: JiraConfig;
   ticketKey: string;

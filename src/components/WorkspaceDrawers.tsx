@@ -110,7 +110,7 @@ export function ScratchpadDrawer({
 
   return (
     <div className="no-print fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-[1px]">
-      <div className="flex h-full w-full max-w-md flex-col border-l border-[var(--border-main)] bg-[var(--bg-card)] shadow-2xl">
+      <div className="animate-pa-slide-left flex h-full w-full max-w-md flex-col border-l border-[var(--border-main)] bg-[var(--bg-card)] shadow-2xl">
         <div className="flex items-center justify-between border-b border-[var(--border-main)] px-4 py-3.5">
           <div className="flex items-center gap-2">
             <StickyNote className="h-4 w-4 text-amber-500" />
@@ -283,7 +283,7 @@ export function ActivityDrawer({ open, onClose }: ActivityDrawerProps) {
 
   return (
     <div className="no-print fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-[1px]">
-      <div className="flex h-full w-full max-w-md flex-col border-l border-[var(--border-main)] bg-[var(--bg-card)] shadow-2xl">
+      <div className="animate-pa-slide-left flex h-full w-full max-w-md flex-col border-l border-[var(--border-main)] bg-[var(--bg-card)] shadow-2xl">
         <div className="flex items-center justify-between border-b border-[var(--border-main)] px-4 py-3.5">
           <div className="flex items-center gap-2">
             <History className="h-4 w-4 text-indigo-400" />

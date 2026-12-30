@@ -1,7 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/auth";
 import { getDb } from "@/lib/db";
-import { createJiraIssue, deleteJiraWorklog, getJiraConfig } from "@/lib/jira";
+import {
+  createJiraIssue,
+  deleteJiraWorklog,
+  getJiraConfig,
+  updateJiraWorklog,
+} from "@/lib/jira";
 import { logActivity } from "@/lib/activity";
 import {
   buildJiraUrl,
@@ -552,11 +557,25 @@ export async function PATCH(request: NextRequest) {
         id
       );
 
+    let jiraUpdated = false;
+    let jiraError: string | undefined;
+
     if (existing.promoted_worklog_id) {
       const nextRemarks = nextComment ? `${nextTask} — ${nextComment}` : nextTask;
       const nowIso = new Date().toISOString();
+      const effectiveMins = nextMinutes > 0 ? nextMinutes : 60;
+      const wlRow = await db
+        .prepare(
+          "SELECT link, jira_worklog_id FROM worklog_entries WHERE user_id = ? AND id = ?"
+        )
+        .get<{ link: string; jira_worklog_id: string | null }>(
+          user.userId,
+          existing.promoted_worklog_id
+        );
+      const effectiveLink =
+        body.ticket !== undefined ? buildJiraUrl(nextTicket) : wlRow?.link ?? "";
+
       if (body.ticket !== undefined) {
-        const nextLink = buildJiraUrl(nextTicket);
         await db
           .prepare(
             "UPDATE worklog_entries SET date = ?, remarks = ?, minutes = ?, link = ?, updated_at = ? WHERE user_id = ? AND id = ?"
@@ -564,8 +583,8 @@ export async function PATCH(request: NextRequest) {
           .run(
             nextDate,
             nextRemarks,
-            nextMinutes > 0 ? nextMinutes : 60,
-            nextLink,
+            effectiveMins,
+            effectiveLink,
             nowIso,
             user.userId,
             existing.promoted_worklog_id
@@ -578,15 +597,48 @@ export async function PATCH(request: NextRequest) {
           .run(
             nextDate,
             nextRemarks,
-            nextMinutes > 0 ? nextMinutes : 60,
+            effectiveMins,
             nowIso,
             user.userId,
             existing.promoted_worklog_id
           );
       }
+
+      if (wlRow?.jira_worklog_id && wlRow.jira_worklog_id !== "synced") {
+        const ticketKey = extractTicketKey(effectiveLink);
+        if (/^[A-Z]+-\d+$/i.test(ticketKey)) {
+          try {
+            const cfg = await getJiraConfig(user.userId);
+            if (cfg.email && cfg.apiToken) {
+              await updateJiraWorklog({
+                config: cfg,
+                ticketKey,
+                worklogId: wlRow.jira_worklog_id,
+                minutes: effectiveMins,
+                comment: nextRemarks || ticketKey,
+                startedDate: nextDate,
+              });
+              await db
+                .prepare(
+                  "UPDATE worklog_entries SET jira_synced_at = ? WHERE user_id = ? AND id = ?"
+                )
+                .run(nowIso, user.userId, existing.promoted_worklog_id);
+              jiraUpdated = true;
+              await logActivity(
+                user.userId,
+                "jira",
+                `Updated Jira worklog on ${ticketKey} (${nextDate})`
+              );
+            }
+          } catch (err) {
+            jiraError =
+              err instanceof Error ? err.message : "Jira worklog update failed";
+          }
+        }
+      }
     }
 
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({ ok: true, jiraUpdated, jiraError });
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "Failed to update daily worklog";
